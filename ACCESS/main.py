@@ -517,30 +517,16 @@ def start_access():
 # ============================================================
 
 def main():
-    """Application entry point. The GUI is the default; ``--cli`` keeps the classic UI."""
+    """Application entry point — runs the Rich terminal CLI interface."""
 
     parser = argparse.ArgumentParser(description=APP_FULL_NAME)
     parser.add_argument(
         "--cli",
         action="store_true",
-        help="run the classic terminal interface",
+        help="run the terminal interface (default)",
     )
-    args = parser.parse_args()
-
-    if args.cli:
-        start_access()
-        return
-
-    try:
-        from ui.gui import start_gui
-
-        start_gui()
-    except (ImportError, __import__("tkinter").TclError) as error:
-        _load_terminal_ui()
-        console.print(
-            f"[yellow]GUI unavailable ({error}). Starting terminal mode.[/yellow]"
-        )
-        start_access()
+    parser.parse_args()
+    start_access()
 
 
 if __name__ == "__main__":

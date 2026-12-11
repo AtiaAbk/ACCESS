@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "access-assistant"
+version = "2.0.0"
+description = "ACCESS — Adaptive Cognitive Companion for Efficient System Services"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "python-dotenv>=1.0.0",
+    "rich>=13.0.0",
+    "psutil>=7.0.0",
+    "requests>=2.31.0",
+    "Pillow>=10.0.0",
+    "pyautogui>=0.9.50",
+    "Pygments>=2.17.0",
+    "Send2Trash>=2.1.0",
+    "plyer>=2.1.0",
+    "pystray>=0.19.5",
+    "pynput>=1.7.6",
+    "SpeechRecognition[audio]>=3.14.0",
+    "pocketsphinx>=5.0.4",
+    "pyttsx3>=2.90; sys_platform != 'darwin'",
+]
+
+[project.scripts]
+access = "main:main"
+
+[tool.setuptools]
+package-dir = {"" = "ACCESS"}
+py-modules = ["main"]
+
+[tool.setuptools.packages.find]
+where = ["ACCESS"]
+exclude = ["tests*"]

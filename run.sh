@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinked script path so `access` works from anywhere when symlinked
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 
 # Locate virtualenv python
 if [ -x "$SCRIPT_DIR/.venv/bin/python" ]; then
@@ -13,12 +20,12 @@ else
 fi
 
 # Locate main.py
-if [ -f "$SCRIPT_DIR/main.py" ]; then
-    TARGET_DIR="$SCRIPT_DIR"
-    MAIN_PY="$SCRIPT_DIR/main.py"
-elif [ -f "$SCRIPT_DIR/ACCESS/main.py" ]; then
+if [ -f "$SCRIPT_DIR/ACCESS/main.py" ]; then
     TARGET_DIR="$SCRIPT_DIR/ACCESS"
     MAIN_PY="$SCRIPT_DIR/ACCESS/main.py"
+elif [ -f "$SCRIPT_DIR/main.py" ]; then
+    TARGET_DIR="$SCRIPT_DIR"
+    MAIN_PY="$SCRIPT_DIR/main.py"
 else
     TARGET_DIR="$PWD"
     MAIN_PY="main.py"

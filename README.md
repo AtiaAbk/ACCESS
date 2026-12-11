@@ -80,33 +80,37 @@ Equipped with a modern High-DPI Desktop GUI and a high-performance terminal CLI,
 - Python 3.10 or higher
 - macOS or Windows
 
-### Installation
+### Installation (Global `access` Command)
+
+#### Option 1: One-Step Installer (macOS / Linux)
 ```bash
-# 1. Clone repository
 git clone https://github.com/AtiaAbk/ACCESS.git
 cd ACCESS
-
-# 2. Set up virtual environment
-python3 -m venv ACCESS/.venv
-source ACCESS/.venv/bin/activate  # On Windows: ACCESS\.venv\Scripts\activate
-
-# 3. Install dependencies
-pip install -r ACCESS/requirements.txt
+./install.sh
 ```
-
-### Launching ACCESS
-
-#### 🎨 Desktop GUI Mode (Recommended for Demos)
+This sets up `ACCESS/.venv`, installs all dependencies, and links `access` into `~/.local/bin/access` so you can activate ACCESS from any directory simply by typing:
 ```bash
-python ACCESS/main.py
+access
 ```
-*Launches the responsive desktop interface featuring real-time chat, Quick Action preset buttons (`Live Demo`, `Smart Home`, `System Health`, `Dev Setup`), voice toggle, and system tray integration.*
 
-#### ⌨️ Terminal CLI Mode
+#### Option 2: Install via `pip` / `pipx` (macOS / Linux / Windows)
 ```bash
-python ACCESS/main.py --cli
+git clone https://github.com/AtiaAbk/ACCESS.git
+cd ACCESS
+pip install -e .
 ```
-*Launches the high-performance Rich terminal interface with formatted Markdown tables and colored execution logs.*
+Then run from anywhere:
+```bash
+access
+```
+
+### Launching Locally Without Global Install
+```bash
+python3 main.py
+# or
+./run.sh
+```
+*Launches the high-performance Rich terminal CLI interface with formatted Markdown tables and colored execution logs.*
 
 ---
 
