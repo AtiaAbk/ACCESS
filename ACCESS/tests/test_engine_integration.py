@@ -1,11 +1,14 @@
 import unittest
+from unittest.mock import patch
 from core.engine import AccessEngine
+from memory.database import MemoryDatabase
 
 
 class EngineIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.engine = AccessEngine()
+        cls.engine.memory = MemoryDatabase(":memory:")
 
     def test_status_command(self):
         res = self.engine.process("status")
@@ -73,20 +76,21 @@ class EngineIntegrationTests(unittest.TestCase):
         self.assertIn("test audio", list_res)
 
     def test_conversational_fallback(self):
-        res = self.engine.process("hello")
-        self.assertTrue(any(w in res.lower() for w in ["hello", "greetings", "hi", "companion", "assist"]))
+        with patch.object(self.engine.local_llm, "is_available", return_value=False):
+            res = self.engine.process("hello")
+            self.assertTrue(any(w in res.lower() for w in ["hello", "greetings", "hi", "companion", "assist"]))
 
-        joke = self.engine.process("tell me a joke")
-        self.assertTrue(len(joke) > 10)
+            joke = self.engine.process("tell me a joke")
+            self.assertTrue(len(joke) > 10)
 
-        about = self.engine.process("who are you")
-        self.assertIn("ACCESS", about)
+            about = self.engine.process("who are you")
+            self.assertIn("ACCESS", about)
 
-        jarvis = self.engine.process("are you like tony stark jarvis")
-        self.assertTrue(len(jarvis) > 15)
+            jarvis = self.engine.process("are you like tony stark jarvis")
+            self.assertTrue(len(jarvis) > 15)
 
-        banglish = self.engine.process("kemon acho")
-        self.assertTrue(len(banglish) > 10)
+            banglish = self.engine.process("kemon acho")
+            self.assertTrue(len(banglish) > 10)
 
     def test_local_llm_model_autodetect(self):
         from ai.local_llm import LocalLLM
@@ -94,6 +98,20 @@ class EngineIntegrationTests(unittest.TestCase):
         llm = LocalLLM(model="nonexistent:1b")
         picked = llm._resolve_model(["mistral:7b", "qwen3.5:2b"])
         self.assertEqual(picked, "qwen3.5:2b")
+
+    def test_dark_mode_off_and_no_false_shutdown(self):
+        from core.router import IntentRouter
+
+        router = IntentRouter()
+        intent = router.route("turn off the dark mode")
+        self.assertEqual(intent.name, "light_mode")
+
+        intent_on = router.route("turn on the dark mode")
+        self.assertEqual(intent_on.name, "dark_mode")
+
+        res = self.engine.process("i said turn off not on")
+        self.assertNotIn("Shutdown requested", res)
+        self.assertIsNone(self.engine.pending_action)
 
 
 if __name__ == "__main__":

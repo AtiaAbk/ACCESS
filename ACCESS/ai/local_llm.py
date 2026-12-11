@@ -290,6 +290,8 @@ User:
                     u_text
                     and a_text
                     and "My local neural core (Ollama) isn't reachable" not in a_text
+                    and "Shutdown requested." not in a_text
+                    and "ACCESS Command Executed" not in a_text
                 ):
                     messages.append({"role": "user", "content": u_text[:300]})
                     messages.append({"role": "assistant", "content": a_text[:400]})

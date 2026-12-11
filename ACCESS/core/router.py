@@ -367,6 +367,16 @@ class IntentRouter:
         if re.search(r"\b(?:turn on|turn off|switch on|switch off)\s+(?:the\s+)?(?:living room|bedroom|kitchen|balcony|water pump|curtain|light|pump)\b", normalized, re.I):
             return Intent("smart_home", command, 1.0)
 
+        # Dark / Light mode with optional articles and "turn off" / "disable"
+        if re.search(r"\b(?:turn\s+off|switch\s+off|disable)\s+(?:the\s+)?dark\s*mode\b|\bdark\s*mode\s+off\b", normalized, re.I):
+            return Intent("light_mode", confidence=1.0)
+        if re.search(r"\b(?:turn\s+on|switch\s+on|enable)\s+(?:the\s+)?dark\s*mode\b|\bdark\s*mode\s+on\b", normalized, re.I):
+            return Intent("dark_mode", confidence=1.0)
+        if re.search(r"\b(?:turn\s+off|switch\s+off|disable)\s+(?:the\s+)?(?:light|white)\s*mode\b|\b(?:light|white)\s*mode\s+off\b", normalized, re.I):
+            return Intent("dark_mode", confidence=1.0)
+        if re.search(r"\b(?:turn\s+on|switch\s+on|enable)\s+(?:the\s+)?(?:light|white)\s*mode\b|\b(?:light|white)\s*mode\s+on\b", normalized, re.I):
+            return Intent("light_mode", confidence=1.0)
+
         # Direct Math
         math_calc_match = re.search(r"^(?:calculate|solve|what is)\s+([0-9\s\+\-\*\/\(\)\.\%\^]+)$", normalized, re.I)
         if math_calc_match:
