@@ -88,6 +88,9 @@ class AccessEngine:
 
         self.pending_action = None
 
+        self._cached_snapshot = None
+        self._cached_snapshot_at = 0.0
+
         # ----------------------------------------------------
         # CONFIRMATION ACTIONS
         # ----------------------------------------------------
@@ -180,6 +183,7 @@ class AccessEngine:
             ai_result = self.ai.interpret(
                 command,
                 recent_memory=recent_memory,
+                use_llm=self._looks_like_action_request(command),
             )
         except Exception:
             ai_result = None
@@ -247,8 +251,23 @@ class AccessEngine:
     # CONVERSATIONAL AGENT (MULTI-TIERED)
     # ========================================================
 
+    @staticmethod
+    def _looks_like_action_request(command: str) -> bool:
+        """Return True only if text looks like an OS/file/app command worth LLM intent classification."""
+        lowered = command.strip().lower()
+        action_cues = (
+            "open ", "launch ", "start ", "close ", "quit ", "kill ",
+            "create ", "make file", "read ", "delete ", "remove ", "rename ",
+            "move ", "copy ", "search ", "find ", "screenshot", "volume",
+            "mute", "unmute", "brightness", "dark mode", "light mode",
+            "lock screen", "shutdown", "restart", "sleep", "workspace",
+        )
+        return any(cue in lowered for cue in action_cues)
+
     def _build_live_system_context(self) -> str:
-        """Provide accurate live telemetry to conversational LLMs."""
+        """Provide accurate live telemetry to conversational LLMs (cached 10s)."""
+        import time
+
         now_str = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
         sec_mode = getattr(self.smart_home, "security_mode", "Disarmed")
         raw_os = platform.system()
@@ -261,7 +280,11 @@ class AccessEngine:
             f"Smart Home Security Mode: {sec_mode}",
         ]
         try:
-            snap = self.monitor.snapshot()
+            now_mono = time.monotonic()
+            if self._cached_snapshot is None or (now_mono - self._cached_snapshot_at) > 10.0:
+                self._cached_snapshot = self.monitor.snapshot()
+                self._cached_snapshot_at = now_mono
+            snap = self._cached_snapshot
             battery_str = (
                 f"{snap.battery_percent:.0f}% ({'charging' if snap.battery_plugged else 'on battery'})"
                 if snap.battery_percent is not None

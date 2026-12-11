@@ -72,6 +72,8 @@ class LocalLLM:
         self.chat_url = f"{self.base_url}/api/chat"
         self._model_verified = False
         self._use_cli_fallback = False
+        self._last_avail_check = 0.0
+        self._last_avail_result = False
 
         # Bypass HTTP_PROXY / ALL_PROXY for local Ollama connections
         self._session = None
@@ -173,6 +175,12 @@ class LocalLLM:
         return None
 
     def is_available(self):
+        import time
+
+        now = time.monotonic()
+        if self._model_verified and (now - self._last_avail_check) < 30.0:
+            return self._last_avail_result
+
         try:
             data = self._get_json(f"{self.base_url}/api/tags", timeout=2)
             models = [m.get("name", "") for m in data.get("models", []) if m.get("name")]
@@ -180,6 +188,8 @@ class LocalLLM:
                 self.model = self._resolve_model(models)
                 self._model_verified = True
             self._use_cli_fallback = False
+            self._last_avail_check = now
+            self._last_avail_result = True
             return True
         except Exception:
             cli_models = self._cli_list_models()
@@ -187,7 +197,11 @@ class LocalLLM:
                 self.model = self._resolve_model(cli_models)
                 self._model_verified = True
                 self._use_cli_fallback = True
+                self._last_avail_check = now
+                self._last_avail_result = True
                 return True
+            self._last_avail_check = now
+            self._last_avail_result = False
             return False
 
     def interpret(self, command):
@@ -284,16 +298,23 @@ User:
         messages.append({"role": "user", "content": message})
 
         if not self._use_cli_fallback:
+            is_short_chat = len(message.strip()) < 60 and not any(
+                kw in message.lower()
+                for kw in ("explain", "code", "write", "python", "how", "why", "list", "compare", "steps")
+            )
+            max_tokens = 180 if is_short_chat else 512
+
             chat_payload = {
                 "model": self.model,
                 "messages": messages,
                 "stream": False,
                 "think": False,
+                "keep_alive": "30m",
                 "options": {
                     "temperature": 0.55,
                     "top_p": 0.9,
                     "repeat_penalty": 1.1,
-                    "num_predict": 512,
+                    "num_predict": max_tokens,
                 },
             }
 

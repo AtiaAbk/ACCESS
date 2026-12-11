@@ -28,6 +28,7 @@ class AIDecisionEngine:
         self,
         text: str,
         recent_memory=None,
+        use_llm: bool = True,
     ) -> AIResult:
 
         cleaned = (text or "").strip()
@@ -68,7 +69,8 @@ class AIDecisionEngine:
         llm_data = None
 
         if (
-            intent == "unknown"
+            use_llm
+            and intent == "unknown"
             and self.local_llm is not None
         ):
             try:

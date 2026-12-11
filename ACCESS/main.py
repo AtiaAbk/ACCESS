@@ -387,6 +387,10 @@ def start_access():
 
     engine = AccessEngine()
 
+    # Pre-warm Ollama availability check in background so the first question is fast
+    import threading
+    threading.Thread(target=engine.local_llm.is_available, daemon=True).start()
+
     console.clear()
 
     # --------------------------------------------------------
