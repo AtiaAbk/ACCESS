@@ -251,9 +251,13 @@ class AccessEngine:
         """Provide accurate live telemetry to conversational LLMs."""
         now_str = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
         sec_mode = getattr(self.smart_home, "security_mode", "Disarmed")
+        raw_os = platform.system()
+        os_label = "macOS" if raw_os == "Darwin" else raw_os
+        username = os.getenv("USER") or os.getenv("USERNAME") or "User"
         lines = [
+            f"User: {username}",
             f"Current local date & time: {now_str}",
-            f"Host OS: {platform.system()} {platform.release()}",
+            f"Computer OS: {os_label} {platform.release()}",
             f"Smart Home Security Mode: {sec_mode}",
         ]
         try:
