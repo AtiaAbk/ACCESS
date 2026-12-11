@@ -182,6 +182,9 @@ class IntentRouter:
         "show reminders": "list_reminders",
         "list reminders": "list_reminders",
         "my reminders": "list_reminders",
+        "rl stats": "rl_stats",
+        "learning status": "rl_stats",
+        "reinforcement learning": "rl_stats",
         "smart home": "smart_home",
         "smart home status": "smart_home",
         "home status": "smart_home",
@@ -245,29 +248,36 @@ class IntentRouter:
             return Intent(self._SYSTEM_COMMANDS[lower], confidence=1.0)
 
         # A command can be embedded after a short natural-language prefix.
-        # We deliberately require command-like verbs/phrases.
+        # Avoid hijacking questions or explanatory sentences ("how do I open...", "why did it close...").
         normalized = re.sub(r"^[,:-]+\s*", "", lower)
-
-        # Application open/close.
-        match = re.search(
-            r"\b(?:open|launch|start)\s+(.+?)(?=\s+(?:and\s+then|then)\s+|[,!?;]|$)",
-            normalized,
-            re.I,
+        is_question = bool(
+            re.match(r"^(?:what|why|how|when|where|who|which|explain|tell me about)\b", normalized, re.I)
+            or normalized.endswith("?")
         )
-        if match:
-            target = match.group(1).strip()
-            target = self.APPLICATION_ALIASES.get(target.casefold(), target)
-            return Intent("open_application", target, 1.0)
 
-        match = re.search(
-            r"\b(?:close|quit|stop)\s+(.+?)(?=\s+(?:and\s+then|then)\s+|[,!?;]|$)",
-            normalized,
-            re.I,
-        )
-        if match:
-            target = match.group(1).strip()
-            target = self.APPLICATION_ALIASES.get(target.casefold(), target)
-            return Intent("close_application", target, 1.0)
+        # Application open/close (only for imperative requests, never questions).
+        if not is_question:
+            match = re.search(
+                r"\b(?:open|launch|start)\s+(.+?)(?=\s+(?:and\s+then|then)\s+|[,!?;]|$)",
+                normalized,
+                re.I,
+            )
+            if match:
+                target = match.group(1).strip()
+                if target and not target.startswith(("a ", "an ", "to ", "explaining", "talking", "asking")):
+                    target = self.APPLICATION_ALIASES.get(target.casefold(), target)
+                    return Intent("open_application", target, 1.0)
+
+            match = re.search(
+                r"\b(?:close|quit|stop)\s+(.+?)(?=\s+(?:and\s+then|then)\s+|[,!?;]|$)",
+                normalized,
+                re.I,
+            )
+            if match:
+                target = match.group(1).strip()
+                if target and not target.startswith(("to ", "talking", "asking", "doing")):
+                    target = self.APPLICATION_ALIASES.get(target.casefold(), target)
+                    return Intent("close_application", target, 1.0)
 
         # File operations require the explicit word "file" for safety.
         match = re.search(

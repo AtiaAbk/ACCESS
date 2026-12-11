@@ -139,13 +139,20 @@ class SystemControl:
                 return [executable]
         return None
 
+    @staticmethod
+    def _sanitize_app_name(name: str) -> str | None:
+        """Validate an application name against control characters and script injection."""
+        cleaned = (name or "").strip()
+        if not cleaned or any(ch in cleaned for ch in ('"', "'", "\\", "\n", "\r", ";", "`", "$")):
+            return None
+        return cleaned
+
     def open_application(self, application_name: str) -> str:
         """Open an application."""
 
+        application_name = self._sanitize_app_name(application_name)
         if not application_name:
-            return "Please specify an application."
-
-        application_name = application_name.strip()
+            return "Please specify a valid application name."
 
         try:
             if self.system == "Darwin":
@@ -163,7 +170,12 @@ class SystemControl:
                         [
                             "osascript",
                             "-e",
-                            f'tell application "{application_name}" to activate',
+                            "on run argv",
+                            "-e",
+                            "tell application (item 1 of argv) to activate",
+                            "-e",
+                            "end run",
+                            application_name,
                         ],
                         check=True,
                     )
@@ -215,10 +227,9 @@ class SystemControl:
     def close_application(self, application_name: str) -> str:
         """Close an application gracefully where possible."""
 
+        application_name = self._sanitize_app_name(application_name)
         if not application_name:
-            return "Please specify an application."
-
-        application_name = application_name.strip()
+            return "Please specify a valid application name."
 
         try:
             if self.system == "Darwin":
@@ -238,7 +249,12 @@ class SystemControl:
                     [
                         "osascript",
                         "-e",
-                        f'tell application "{application_name}" to quit',
+                        "on run argv",
+                        "-e",
+                        "tell application (item 1 of argv) to quit",
+                        "-e",
+                        "end run",
+                        application_name,
                     ],
                     check=True,
                 )

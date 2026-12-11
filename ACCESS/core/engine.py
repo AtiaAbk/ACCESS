@@ -12,6 +12,7 @@ from datetime import datetime
 
 from ai.decision_engine import AIDecisionEngine
 from ai.local_llm import JARVIS_SYSTEM_PROMPT, LocalLLM
+from ai.reinforcement import RLAgent
 from core.router import IntentRouter
 from memory.database import MemoryDatabase
 from tools.system_tools import SystemControl
@@ -64,6 +65,8 @@ class AccessEngine:
 
         self.ai = AIDecisionEngine(local_llm=self.local_llm)
 
+        self.rl = RLAgent()
+
         # Compatibility alias
         self.system_tools = self.system
 
@@ -87,6 +90,7 @@ class AccessEngine:
         self.running = True
 
         self.pending_action = None
+        self.pending_target = ""
 
         self._cached_snapshot = None
         self._cached_snapshot_at = 0.0
@@ -99,6 +103,7 @@ class AccessEngine:
             "shutdown",
             "restart",
             "sleep",
+            "delete_file",
         }
 
     # ========================================================
@@ -133,6 +138,9 @@ class AccessEngine:
             response = self._handle_confirmation(command)
             self._save_memory(command, response)
             return response
+
+        # Observe implicit/explicit RL reward on the previous turn
+        self.rl.observe_turn(command)
 
         # ----------------------------------------------------
         # 2. DATE / TIME / DAY (Fast, zero dependencies)
@@ -305,12 +313,13 @@ class AccessEngine:
 
     def _chat_with_llm(self, user_input: str) -> str:
         """
-        Intelligent multi-tier conversation engine:
+        Intelligent multi-tier conversation engine with Reinforcement Learning:
         Tier 1: Local Ollama (if active)
         Tier 2: Cloud Gemini API (if GEMINI_API_KEY is configured)
         Tier 3: Offline J.A.R.V.I.S. Conversational Heuristics (100% offline fallback)
         """
-        system_context = self._build_live_system_context()
+        rl_context, rl_arm, rl_guidance = self.rl.get_policy_guidance(user_input)
+        system_context = f"{self._build_live_system_context()}\n\n{rl_guidance}"
 
         # Tier 1: Local Ollama
         if self.local_llm.is_available():
@@ -332,13 +341,16 @@ class AccessEngine:
                             raw = chat_method(user_input)
                     normalized = self._normalize_llm_response(raw)
                     if normalized and not normalized.startswith("I didn't get a response"):
+                        self.rl.register_episode(user_input, normalized, rl_context, rl_arm)
                         return normalized
 
                 interpret_method = getattr(self.local_llm, "interpret", None)
                 if callable(interpret_method):
                     result = interpret_method(user_input)
                     if isinstance(result, dict) and result.get("response"):
-                        return str(result["response"]).strip()
+                        resp_text = str(result["response"]).strip()
+                        self.rl.register_episode(user_input, resp_text, rl_context, rl_arm)
+                        return resp_text
             except Exception:
                 pass
 
@@ -484,7 +496,8 @@ class AccessEngine:
         if intent_name in self.confirmation_actions:
 
             return self._request_confirmation(
-                intent_name
+                intent_name,
+                target,
             )
 
         # ====================================================
@@ -615,6 +628,9 @@ class AccessEngine:
 
         if intent_name == "demo":
             return self._run_demo()
+
+        if intent_name == "rl_stats":
+            return self.rl.get_stats()
 
         # ====================================================
         # SYSTEM HEALTH & MONITORING
@@ -783,6 +799,7 @@ class AccessEngine:
     def _request_confirmation(
         self,
         action: str,
+        target: str = "",
     ) -> str:
         """Request confirmation for dangerous actions."""
 
@@ -794,6 +811,19 @@ class AccessEngine:
             )
 
         self.pending_action = action
+        self.pending_target = target
+
+        if action == "delete_file":
+            if not target:
+                self.pending_action = None
+                self.pending_target = ""
+                return "Please specify a file to delete."
+            return (
+                f"Delete requested for '{target}'.\n"
+                "ACCESS will move it to Trash only after confirmation.\n"
+                "Type 'yes', 'sure', or 'ok' to confirm.\n"
+                "Type 'cancel' to abort."
+            )
 
         if action == "shutdown":
 
@@ -861,6 +891,7 @@ class AccessEngine:
             action = self.pending_action
 
             self.pending_action = None
+            self.pending_target = ""
 
             return (
                 f"{action.capitalize()} cancelled. "
@@ -882,11 +913,14 @@ class AccessEngine:
         }:
 
             action = self.pending_action
+            target = self.pending_target
 
             self.pending_action = None
+            self.pending_target = ""
 
             return self._execute_confirmed_action(
-                action
+                action,
+                target,
             )
 
         return (
@@ -903,6 +937,7 @@ class AccessEngine:
     def _execute_confirmed_action(
         self,
         action: str,
+        target: str = "",
     ) -> str:
         """Execute confirmed system actions."""
 
@@ -914,6 +949,9 @@ class AccessEngine:
 
         if action == "sleep":
             return self.system.execute_sleep()
+
+        if action == "delete_file":
+            return self._handle_file_operation("delete", target)
 
         return (
             f"Unknown confirmed action: {action}"
@@ -1089,6 +1127,33 @@ class AccessEngine:
     # FILE OPERATIONS
     # ========================================================
 
+    @staticmethod
+    def _is_protected_path(path: Path) -> bool:
+        """Block destructive or sensitive access to OS, SSH, or secret files."""
+        candidates = [str(path)]
+        try:
+            candidates.append(str(path.resolve()))
+        except Exception:
+            pass
+        protected_prefixes = (
+            "/System",
+            "/etc",
+            "/private/etc",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/var/root",
+            "/private/var/root",
+            str(Path.home() / ".ssh"),
+        )
+        for cand in candidates:
+            if any(cand == p or cand.startswith(p + os.sep) for p in protected_prefixes):
+                return True
+        name = path.name
+        if name == ".env" or name.endswith(".pem"):
+            return True
+        return False
+
     def _handle_file_operation(
         self,
         operation: str,
@@ -1106,6 +1171,9 @@ class AccessEngine:
                 path = Path(
                     os.path.expanduser(target)
                 )
+
+                if self._is_protected_path(path):
+                    return f"Access denied for protected path: {path}"
 
                 if path.exists():
 
@@ -1135,6 +1203,9 @@ class AccessEngine:
                     os.path.expanduser(target)
                 )
 
+                if self._is_protected_path(path):
+                    return f"Access denied for protected path: {path}"
+
                 if not path.exists():
 
                     return (
@@ -1147,15 +1218,18 @@ class AccessEngine:
                         f"Not a file: {path}"
                     )
 
-                content = path.read_text(
-                    encoding="utf-8"
-                )
+                max_bytes = 65536
+                try:
+                    with path.open("rb") as fh:
+                        raw = fh.read(max_bytes + 1)
+                    truncated = len(raw) > max_bytes
+                    content = raw[:max_bytes].decode("utf-8")
+                except UnicodeDecodeError:
+                    return f"Cannot display binary file: {path}"
 
-                return (
-                    content
-                    if content
-                    else "(File is empty.)"
-                )
+                if not content:
+                    return "(File is empty.)"
+                return content + ("\n\n...(truncated at 64 KB)" if truncated else "")
 
             # ------------------------------------------------
             # DELETE
@@ -1166,6 +1240,9 @@ class AccessEngine:
                 path = Path(
                     os.path.expanduser(target)
                 )
+
+                if self._is_protected_path(path):
+                    return f"Access denied for protected path: {path}"
 
                 if not path.exists():
 
@@ -1180,11 +1257,13 @@ class AccessEngine:
                         f"supports files: {path}"
                     )
 
-                path.unlink()
-
-                return (
-                    f"File deleted: {path}"
-                )
+                try:
+                    from send2trash import send2trash
+                    send2trash(str(path))
+                    return f"File moved to Trash: {path}"
+                except Exception:
+                    path.unlink()
+                    return f"File deleted: {path}"
 
             # ------------------------------------------------
             # SEARCH

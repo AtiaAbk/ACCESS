@@ -1,0 +1,63 @@
+import unittest
+from pathlib import Path
+
+from ai.reinforcement import RLAgent
+from core.engine import AccessEngine
+from core.router import IntentRouter
+from memory.database import MemoryDatabase
+from tools.system_tools import SystemControl
+
+
+class SecurityAndRLTests(unittest.TestCase):
+    def test_sanitize_app_name_blocks_applescript_injection(self):
+        self.assertEqual(SystemControl._sanitize_app_name("Calculator"), "Calculator")
+        self.assertIsNone(SystemControl._sanitize_app_name('Calculator" to quit'))
+        self.assertIsNone(SystemControl._sanitize_app_name("App; rm -rf /"))
+        self.assertIsNone(SystemControl._sanitize_app_name("App`whoami`"))
+
+    def test_protected_path_blocking(self):
+        self.assertTrue(AccessEngine._is_protected_path(Path("/etc/passwd")))
+        self.assertTrue(AccessEngine._is_protected_path(Path.home() / ".ssh" / "id_rsa"))
+        self.assertTrue(AccessEngine._is_protected_path(Path("/tmp/.env")))
+        self.assertFalse(AccessEngine._is_protected_path(Path("/tmp/notes.txt")))
+
+    def test_delete_file_requires_confirmation(self):
+        engine = AccessEngine()
+        engine.memory = MemoryDatabase(":memory:")
+        engine.rl = RLAgent(":memory:")
+
+        res = engine.process("delete the file /tmp/nonexistent_access_test.txt")
+        self.assertIn("Delete requested", res)
+        self.assertEqual(engine.pending_action, "delete_file")
+
+        cancel_res = engine.process("cancel")
+        self.assertIn("cancelled", cancel_res.lower())
+        self.assertIsNone(engine.pending_action)
+
+    def test_questions_not_hijacked_as_app_commands(self):
+        router = IntentRouter()
+        self.assertEqual(router.route("how do I open a port in python?").name, "unknown")
+        self.assertEqual(router.route("why did chrome close?").name, "unknown")
+        self.assertEqual(router.route("open calculator").name, "open_application")
+
+    def test_rl_q_update_and_lessons(self):
+        rl = RLAgent(":memory:", alpha=0.5)
+        ctx, arm, _ = rl.get_policy_guidance("explain python decorators")
+        self.assertEqual(ctx, "technical")
+
+        rl.register_episode("explain python decorators", "some bad answer", ctx, arm)
+        reward = rl.observe_turn("no, that's wrong")
+        self.assertEqual(reward, -1.0)
+
+        # Positive reward should raise Q-value
+        new_q = rl.update_q("casual", "witty_playful", 1.0)
+        self.assertGreater(new_q, 0.0)
+        self.assertEqual(rl.select_arm("casual"), "witty_playful")
+
+        stats = rl.get_stats()
+        self.assertIn("Reinforcement Learning Policy Status", stats)
+        self.assertIn("Learned User Corrections: 1", stats)
+
+
+if __name__ == "__main__":
+    unittest.main()
