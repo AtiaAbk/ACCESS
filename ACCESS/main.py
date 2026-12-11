@@ -501,7 +501,8 @@ def start_access():
         # ENGINE COMMAND
         # ----------------------------------------------------
 
-        response = engine.process(command)
+        with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
+            response = engine.process(command)
 
         console.print()
 

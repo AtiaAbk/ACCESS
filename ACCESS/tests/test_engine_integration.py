@@ -82,6 +82,19 @@ class EngineIntegrationTests(unittest.TestCase):
         about = self.engine.process("who are you")
         self.assertIn("ACCESS", about)
 
+        jarvis = self.engine.process("are you like tony stark jarvis")
+        self.assertTrue(len(jarvis) > 15)
+
+        banglish = self.engine.process("kemon acho")
+        self.assertTrue(len(banglish) > 10)
+
+    def test_local_llm_model_autodetect(self):
+        from ai.local_llm import LocalLLM
+
+        llm = LocalLLM(model="nonexistent:1b")
+        picked = llm._resolve_model(["mistral:7b", "qwen3.5:2b"])
+        self.assertEqual(picked, "qwen3.5:2b")
+
 
 if __name__ == "__main__":
     unittest.main()

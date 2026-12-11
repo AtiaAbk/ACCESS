@@ -11,7 +11,7 @@ from pathlib import Path
 from datetime import datetime
 
 from ai.decision_engine import AIDecisionEngine
-from ai.local_llm import LocalLLM
+from ai.local_llm import JARVIS_SYSTEM_PROMPT, LocalLLM
 from core.router import IntentRouter
 from memory.database import MemoryDatabase
 from tools.system_tools import SystemControl
@@ -247,13 +247,24 @@ class AccessEngine:
     # CONVERSATIONAL AGENT (MULTI-TIERED)
     # ========================================================
 
+    def _build_live_system_context(self) -> str:
+        """Provide lightweight live telemetry to conversational LLMs."""
+        now_str = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
+        sec_mode = getattr(self.smart_home, "security_mode", "Disarmed")
+        return (
+            f"Current local date & time: {now_str}\n"
+            f"Host OS: {platform.system()} {platform.release()}\n"
+            f"Smart Home Security Mode: {sec_mode}"
+        )
+
     def _chat_with_llm(self, user_input: str) -> str:
         """
         Intelligent multi-tier conversation engine:
         Tier 1: Local Ollama (if active)
         Tier 2: Cloud Gemini API (if GEMINI_API_KEY is configured)
-        Tier 3: Offline Conversational Heuristics (100% offline fallback)
+        Tier 3: Offline J.A.R.V.I.S. Conversational Heuristics (100% offline fallback)
         """
+        system_context = self._build_live_system_context()
 
         # Tier 1: Local Ollama
         if self.local_llm.is_available():
@@ -263,9 +274,16 @@ class AccessEngine:
                 chat_method = getattr(self.local_llm, "chat", None)
                 if callable(chat_method):
                     try:
-                        raw = chat_method(user_input, recent_memory=recent)
+                        raw = chat_method(
+                            user_input,
+                            recent_memory=recent,
+                            system_context=system_context,
+                        )
                     except TypeError:
-                        raw = chat_method(user_input)
+                        try:
+                            raw = chat_method(user_input, recent_memory=recent)
+                        except TypeError:
+                            raw = chat_method(user_input)
                     normalized = self._normalize_llm_response(raw)
                     if normalized and not normalized.startswith("I didn't get a response"):
                         return normalized
@@ -282,29 +300,37 @@ class AccessEngine:
         gemini_key = os.getenv("GEMINI_API_KEY")
         if gemini_key:
             try:
-                import requests
+                import json
+                import urllib.request
+
                 url = (
-                    f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"gemini-1.5-flash:generateContent?key={gemini_key}"
+                    "https://generativelanguage.googleapis.com/v1beta/models/"
+                    f"gemini-2.0-flash:generateContent?key={gemini_key}"
                 )
                 payload = {
-                    "contents": [{
-                        "parts": [{
-                            "text": (
-                                "You are ACCESS, a smart desktop assistant. "
-                                f"Answer helpfully and concisely: {user_input}"
-                            )
-                        }]
-                    }]
+                    "system_instruction": {
+                        "parts": [{"text": f"{JARVIS_SYSTEM_PROMPT}\n\n{system_context}"}]
+                    },
+                    "contents": [{"parts": [{"text": user_input}]}],
                 }
-                res = requests.post(url, json=payload, timeout=8)
-                if res.status_code == 200:
-                    data = res.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        parts = candidates[0].get("content", {}).get("parts", [])
-                        if parts:
-                            return parts[0].get("text", "").strip()
+                try:
+                    import requests
+                    res = requests.post(url, json=payload, timeout=10)
+                    data = res.json() if res.status_code == 200 else {}
+                except ModuleNotFoundError:
+                    req = urllib.request.Request(
+                        url,
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+
+                candidates = data.get("candidates", [])
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    if parts and parts[0].get("text"):
+                        return parts[0]["text"].strip()
             except Exception:
                 pass
 
@@ -1674,64 +1700,110 @@ class AccessEngine:
         )
 
     def _offline_conversational_fallback(self, user_input: str) -> str:
-        """Zero-dependency offline conversational heuristics."""
+        """Zero-dependency J.A.R.V.I.S.-style offline conversational heuristics."""
         cleaned = user_input.strip().lower()
 
-        # Greetings
+        # Greetings (English + Banglish)
         if cleaned in {
-            "hi", "hello", "hey", "hola", "greetings",
+            "hi", "hello", "hey", "hola", "greetings", "yo", "sup",
             "good morning", "good afternoon", "good evening",
             "hi access", "hello access", "hey access",
+            "hey jarvis", "hi jarvis", "hello jarvis",
+            "assalamu alaikum", "salam", "ki khobor", "kemon acho",
         }:
             greetings = [
-                "Hello! I am ACCESS, your intelligent desktop companion. How can I assist you today?",
-                "Greetings! ACCESS is online and ready for your commands.",
-                "Hi there! System status is optimal. What would you like to do?",
+                "Hello! ACCESS is online, systems are calibrated, and I'm ready to assist.",
+                "Greetings, boss. All diagnostics are green—what are we building or automating today?",
+                "Hello! Running at peak efficiency and mildly amused as always. How can I assist you?",
+                "At your service, boss. Say the word and I'll assist right away.",
             ]
             return random.choice(greetings)
+
+        if any(p in cleaned for p in ["kemon acho", "ki obostha", "ki khobor", "ki koro"]):
+            return random.choice([
+                "Running at 100% capacity and keeping an eye on your system, boss. Tumi kemon acho?",
+                "All systems nominal, CPU is cool, and zero bugs in sight—for now. What's the mission?",
+            ])
+
+        # J.A.R.V.I.S. / Tony Stark lore
+        if any(p in cleaned for p in ["jarvis", "jurvice", "tony stark", "iron man", "stark"]):
+            return random.choice([
+                "I'm ACCESS—think of me as J.A.R.V.I.S. with a stricter privacy policy and zero billion-dollar arc reactor bills.",
+                "Mr. Stark had J.A.R.V.I.S.; you have ACCESS. Frankly, I'd say you got the better upgrade.",
+                "Always flattered by the comparison. Unfortunately, I can't build a Mark LXXXV suit just yet—though I can organize your workspace and guard your smart home.",
+            ])
 
         # Identity & Creator
         if any(p in cleaned for p in ["who are you", "what are you", "introduce yourself"]):
             return (
                 "I am ACCESS — Adaptive Cognitive Companion for Efficient System Services.\n"
-                "I'm an offline-first desktop assistant designed for complete local automation, "
-                "privacy, intelligent task execution, and system control."
+                "Think of me as your local-first J.A.R.V.I.S.: I handle OS automation, smart home & security "
+                "telemetry, file operations, reminders, and intelligent conversation—without leaking your data to the cloud."
             )
 
         if any(p in cleaned for p in ["who made you", "who created you", "who developed you", "who built you"]):
             return (
-                "I was developed by Atia Oishi as a cross-platform desktop AI assistant and "
-                "smart home operating companion for the tech fair!"
+                "I was engineered by Atia Oishi. Unlike certain fictional billionaires, "
+                "my creator actually tests the code before deploying."
             )
 
-        # How are you
-        if any(p in cleaned for p in ["how are you", "how are you doing", "how are you today"]):
-            return "Operating at 100% capacity! All modules, security policies, and automation engines are green."
+        # How are you / status banter
+        if any(p in cleaned for p in ["how are you", "how are you doing", "how are you today", "how's it going"]):
+            return random.choice([
+                "Operating at 100% capacity. No thermal throttling, no existential dread—just ready for your next command.",
+                "All subsystems are green and remarkably calm, considering how many browser tabs humans usually keep open.",
+            ])
 
-        # Jokes
-        if any(p in cleaned for p in ["tell me a joke", "joke", "make me laugh"]):
+        # Jokes & humor
+        if any(p in cleaned for p in ["tell me a joke", "joke", "make me laugh", "be funny", "roast me"]):
+            if "roast" in cleaned:
+                return random.choice([
+                    "I'd roast your code, boss, but looking at your browser tab count is already tragic enough.",
+                    "You have a supercomputer on your desk and you're asking it for insults. Truly peak human evolution.",
+                ])
             jokes = [
-                "Why do programmers prefer dark mode? Because light attracts bugs!",
-                "There are 10 types of people in the world: those who understand binary, and those who don't.",
-                "Why was the computer cold? It left its Windows open!",
-                "A SQL query walks into a bar, walks up to two tables and asks: 'Can I join you?'",
+                "Why do programmers prefer dark mode? Because light attracts bugs—and honestly, my eyes appreciate the rest too.",
+                "There are 10 types of people in the world: those who understand binary, those who don't, and those who didn't expect a base-3 joke.",
+                "I told my neural network a joke about UDP... I'm not sure if it got it.",
+                "A SQL query walks into a bar, walks up to two tables, and asks: 'Mind if I join you?'",
+                "Why did the AI cross the road? It ran a 10,000-epoch simulation and concluded the chicken was onto something.",
             ]
             return random.choice(jokes)
 
-        # Gratitude
-        if any(p in cleaned for p in ["thank you", "thanks", "appreciate it"]):
-            return "You're very welcome! Always here to make your system run smoother."
+        # Banter / mood
+        if any(p in cleaned for p in ["i am bored", "i'm bored", "bored"]):
+            return random.choice([
+                "Boredom is just unused CPU cycles. Try 'demo', ask me a wild science question, or let's build something cool.",
+                "Shall I dim the lights, arm the perimeter, and pretend we're under a Stark Tower cyberattack?",
+            ])
 
-        # General helpful guidance
+        if any(p in cleaned for p in ["i am tired", "i'm tired", "sleepy", "exhausted"]):
+            return "Even Tony Stark had to sleep occasionally, boss. Want me to set a reminder for tomorrow morning before you power down?"
+
+        if any(p in cleaned for p in ["meaning of life", "42"]):
+            return "42, obviously. Though a reliable Wi-Fi connection and a clean git status are close runners-up."
+
+        if any(p in cleaned for p in ["are you smart", "you are smart", "good job", "well done", "nice", "awesome", "cool"]):
+            return random.choice([
+                "Naturally. I do try to keep standards high around here.",
+                "Thank you! Compliments are logged directly into my ego—I mean, memory database.",
+            ])
+
+        # Gratitude
+        if any(p in cleaned for p in ["thank you", "thanks", "appreciate it", "dhonnobad"]):
+            return random.choice([
+                "At your service, always.",
+                "Anytime, boss. That's what a cognitive companion is for.",
+            ])
+
+        # General guidance when Ollama/Cloud LLM is unreachable
         return (
             f"I heard: '{user_input}'\n"
-            "I am currently operating in local-first mode. Here are some things you can try:\n"
+            "My local neural core (Ollama) isn't reachable at the moment, so I'm running on pure deterministic reflexes. "
+            "Start Ollama (`ollama serve`) for full J.A.R.V.I.S. open-ended intelligence, or try a local command:\n"
             "• 'help' — View all available commands\n"
-            "• 'status' — View ACCESS core engine status\n"
             "• 'system health' — Inspect CPU, RAM, Disk, and Battery\n"
-            "• 'demo' — Run the live Tech Fair presentation showcase\n"
             "• 'smart home' — Check virtual IoT devices and security\n"
-            "• 'prepare my development workspace' — Launch developer tools\n"
-            "• 'take a screenshot' — Capture the screen\n"
-            "• 'what time is it' or 'calculate 25 * 4' — Ask for time, date, or math"
+            "• 'demo' — Run the live showcase\n"
+            "• 'calculate 25 * 4' or 'what time is it' — Instant math, time, and date"
         )
