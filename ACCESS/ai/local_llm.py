@@ -1,5 +1,8 @@
 import json
 import os
+import re
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 
@@ -24,6 +27,11 @@ Strict Grounding Rules:
 - If the user asks you to run a device/system command during chat, let them know the exact ACCESS command (e.g. 'system health', 'turn on living room light', 'take a screenshot') or answer their question directly.
 - Never output raw JSON unless explicitly asked for JSON.
 - Do not fabricate facts; if uncertain, say so with wit and clarity."""
+
+
+_ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_SPINNER_CHARS = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
 
 class LocalLLM:
@@ -62,20 +70,28 @@ class LocalLLM:
         self.generate_url = f"{self.base_url}/api/generate"
         self.chat_url = f"{self.base_url}/api/chat"
         self._model_verified = False
+        self._use_cli_fallback = False
+
+        # Bypass HTTP_PROXY / ALL_PROXY for local Ollama connections
+        self._session = None
+        if requests is not None:
+            self._session = requests.Session()
+            self._session.trust_env = False
+        self._no_proxy_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def _get_json(self, url, timeout=2):
-        if requests is not None:
-            response = requests.get(url, timeout=timeout)
+        if self._session is not None:
+            response = self._session.get(url, timeout=timeout)
             response.raise_for_status()
             return response.json()
 
         req = urllib.request.Request(url, headers={"User-Agent": "ACCESS/2.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with self._no_proxy_opener.open(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    def _post_json(self, url, payload, timeout=30):
-        if requests is not None:
-            response = requests.post(url, json=payload, timeout=timeout)
+    def _post_json(self, url, payload, timeout=60):
+        if self._session is not None:
+            response = self._session.post(url, json=payload, timeout=timeout)
             response.raise_for_status()
             return response.json()
 
@@ -84,7 +100,7 @@ class LocalLLM:
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json", "User-Agent": "ACCESS/2.0"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with self._no_proxy_opener.open(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def _resolve_model(self, available_models):
@@ -98,6 +114,63 @@ class LocalLLM:
                     return candidate
         return available_models[0]
 
+    @staticmethod
+    def _clean_cli_output(text: str) -> str:
+        text = _ANSI_RE.sub("", text or "")
+        text = _THINK_RE.sub("", text)
+        lines = []
+        for line in text.splitlines():
+            stripped = line.lstrip(_SPINNER_CHARS + " \r")
+            lines.append(stripped)
+        return "\n".join(lines).strip()
+
+    def _cli_list_models(self):
+        ollama_bin = shutil.which("ollama")
+        if not ollama_bin:
+            return []
+        try:
+            res = subprocess.run(
+                [ollama_bin, "list"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            if res.returncode != 0:
+                return []
+            models = []
+            for line in res.stdout.splitlines()[1:]:
+                parts = line.split()
+                if parts:
+                    models.append(parts[0])
+            return models
+        except Exception:
+            return []
+
+    def _cli_run(self, prompt: str, timeout: int = 45):
+        ollama_bin = shutil.which("ollama")
+        if not ollama_bin:
+            return None
+        env = dict(os.environ)
+        env["TERM"] = "dumb"
+        cmd = [ollama_bin, "run", self.model]
+        if self.model.startswith(("qwen3", "qwen3.5")):
+            cmd.append("--think=false")
+        try:
+            res = subprocess.run(
+                cmd,
+                input=prompt,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
+            if res.returncode == 0 and res.stdout.strip():
+                cleaned = self._clean_cli_output(res.stdout)
+                return cleaned or None
+        except Exception:
+            pass
+        return None
+
     def is_available(self):
         try:
             data = self._get_json(f"{self.base_url}/api/tags", timeout=2)
@@ -105,8 +178,15 @@ class LocalLLM:
             if models:
                 self.model = self._resolve_model(models)
                 self._model_verified = True
+            self._use_cli_fallback = False
             return True
         except Exception:
+            cli_models = self._cli_list_models()
+            if cli_models:
+                self.model = self._resolve_model(cli_models)
+                self._model_verified = True
+                self._use_cli_fallback = True
+                return True
             return False
 
     def interpret(self, command):
@@ -138,27 +218,32 @@ User:
 {command}
 """
 
-        payload = {
-            "model": self.model,
-            "prompt": prompt,
-            "stream": False,
-            "think": False,
-            "options": {
-                "temperature": 0.4,
-                "num_predict": 160,
-            },
-        }
-
-        try:
-            data = self._post_json(self.generate_url, payload, timeout=20)
-            text = data.get("response", "").strip()
-            return self._parse_json(text)
-        except Exception as exc:
-            return {
-                "intent": "unknown",
-                "target": command,
-                "error": str(exc),
+        if not self._use_cli_fallback:
+            payload = {
+                "model": self.model,
+                "prompt": prompt,
+                "stream": False,
+                "think": False,
+                "options": {
+                    "temperature": 0.4,
+                    "num_predict": 160,
+                },
             }
+            try:
+                data = self._post_json(self.generate_url, payload, timeout=25)
+                text = _THINK_RE.sub("", data.get("response", "")).strip()
+                return self._parse_json(text)
+            except Exception as exc:
+                return {
+                    "intent": "unknown",
+                    "target": command,
+                    "error": str(exc),
+                }
+
+        cli_out = self._cli_run(prompt, timeout=25)
+        if cli_out:
+            return self._parse_json(cli_out)
+        return {"intent": "unknown", "target": command}
 
     def chat(self, message, recent_memory=None, system_context=None):
         """
@@ -174,53 +259,77 @@ User:
 
         messages = [{"role": "system", "content": system_prompt}]
 
+        history_lines = []
         if recent_memory:
             # recent_memory comes newest-first from MemoryDatabase; reverse for chronological order
             for item in reversed(list(recent_memory)[:6]):
-                u_text = (item.get("user_input") or "").strip()
-                a_text = (item.get("response") or "").strip()
-                if u_text and a_text:
+                if isinstance(item, dict):
+                    u_text = (item.get("user_input") or "").strip()
+                    a_text = (item.get("response") or "").strip()
+                elif isinstance(item, (tuple, list)) and len(item) >= 2:
+                    u_text = str(item[0] or "").strip()
+                    a_text = str(item[1] or "").strip()
+                else:
+                    continue
+                if (
+                    u_text
+                    and a_text
+                    and "My local neural core (Ollama) isn't reachable" not in a_text
+                ):
                     messages.append({"role": "user", "content": u_text[:300]})
                     messages.append({"role": "assistant", "content": a_text[:400]})
+                    history_lines.append(f"User: {u_text[:200]}\nACCESS: {a_text[:250]}")
 
         messages.append({"role": "user", "content": message})
 
-        chat_payload = {
-            "model": self.model,
-            "messages": messages,
-            "stream": False,
-            "think": False,
-            "options": {
-                "temperature": 0.72,
-                "num_predict": 512,
-            },
-        }
+        if not self._use_cli_fallback:
+            chat_payload = {
+                "model": self.model,
+                "messages": messages,
+                "stream": False,
+                "think": False,
+                "options": {
+                    "temperature": 0.72,
+                    "num_predict": 512,
+                },
+            }
 
-        try:
-            data = self._post_json(self.chat_url, chat_payload, timeout=30)
-            msg = data.get("message") or {}
-            content = (msg.get("content") or data.get("response") or "").strip()
-            if content:
-                return content
-        except Exception:
-            pass
+            try:
+                data = self._post_json(self.chat_url, chat_payload, timeout=60)
+                msg = data.get("message") or {}
+                content = _THINK_RE.sub("", msg.get("content") or data.get("response") or "").strip()
+                if content:
+                    return content
+            except Exception:
+                pass
 
-        # Fallback to /api/generate for older Ollama versions
-        generate_payload = {
-            "model": self.model,
-            "prompt": f"{system_prompt}\n\nUser: {message}\nACCESS:",
-            "stream": False,
-            "think": False,
-            "options": {
-                "temperature": 0.72,
-                "num_predict": 512,
-            },
-        }
-        try:
-            data = self._post_json(self.generate_url, generate_payload, timeout=30)
-            return data.get("response", "").strip() or None
-        except Exception:
-            return None
+            # Fallback to /api/generate for older Ollama versions
+            generate_payload = {
+                "model": self.model,
+                "prompt": f"{system_prompt}\n\nUser: {message}\nACCESS:",
+                "stream": False,
+                "think": False,
+                "options": {
+                    "temperature": 0.72,
+                    "num_predict": 512,
+                },
+            }
+            try:
+                data = self._post_json(self.generate_url, generate_payload, timeout=60)
+                content = _THINK_RE.sub("", data.get("response", "")).strip()
+                if content:
+                    return content
+            except Exception:
+                pass
+
+        # CLI fallback (works even if HTTP localhost is blocked by proxy/sandbox)
+        history_block = "\n".join(history_lines[-4:])
+        cli_prompt = (
+            f"{system_prompt}\n\n"
+            + (f"Recent Conversation:\n{history_block}\n\n" if history_block else "")
+            + f"User: {message}\nACCESS:"
+        )
+        return self._cli_run(cli_prompt, timeout=45)
 
     @staticmethod
     def _parse_json(text):
