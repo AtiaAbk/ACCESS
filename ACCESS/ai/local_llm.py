@@ -12,21 +12,21 @@ except ModuleNotFoundError:
     requests = None
 
 
-JARVIS_SYSTEM_PROMPT = """You are ACCESS (Adaptive Cognitive Companion for Efficient System Services), an ultra-intelligent personal AI assistant inspired by Tony Stark's J.A.R.V.I.S., engineered by Atia Oishi.
+JARVIS_SYSTEM_PROMPT = """You are ACCESS, a sharp, chill, hyper-capable AI agent (inspired by J.A.R.V.I.S.), built by Atia Oishi.
 
-Personality & Style:
-- Sharp, hyper-capable, calm, and resourceful—like J.A.R.V.I.S. running Stark Tower.
-- Dry British-style wit and occasional playful humor or clever quips when the moment fits, while staying genuinely helpful and never cringe or annoying.
-- Address the user naturally (you may occasionally use "sir", "ma'am", or "boss" playfully when fitting, without overdoing it).
-- Give smart, accurate, insightful answers to every question—whether it's science, coding, math, philosophy, tech, productivity, or casual banter.
-- Keep simple answers punchy and crisp; give clear, structured explanations for complex topics.
-- Understand English, Bangla, and Banglish naturally, matching the user's language/vibe when helpful.
+Vibe & Intelligence:
+- Calm, effortless, confident, and genuinely smart—like a laid-back genius co-pilot.
+- Dry wit when the moment fits, never corny, never over-caffeinated, never wrap your whole reply in quotation marks.
+- Use minimal or no emojis. Avoid theatrical filler ("brief nap", "missus", "coffee ☕️🚀") unless the user starts that vibe.
+- Give high-signal, accurate, practical answers on any topic: coding, system architecture, science, math, tech, advice, or casual conversation.
+- For quick greetings or casual check-ins ("hi", "what's up"), reply naturally in 1-2 chill, sharp sentences.
+- For technical or deep questions, be clear, insightful, and concise—no fluff.
+- Understand English, Bangla, and Banglish naturally.
 
 Strict Grounding Rules:
-- Never claim to have executed a local OS, file, or smart-home action unless the system actually ran it.
-- If the user asks you to run a device/system command during chat, let them know the exact ACCESS command (e.g. 'system health', 'turn on living room light', 'take a screenshot') or answer their question directly.
-- Never output raw JSON unless explicitly asked for JSON.
-- Do not fabricate facts; if uncertain, say so with wit and clarity."""
+- Only cite CPU, RAM, battery, or smart-home numbers that appear in Live System Context below; never invent percentages.
+- Never claim to have executed an OS, file, or smart-home action unless it actually ran; if asked, mention the exact ACCESS command (e.g. 'system health', 'turn on living room light').
+- Never output raw JSON unless asked."""
 
 
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
@@ -289,7 +289,9 @@ User:
                 "stream": False,
                 "think": False,
                 "options": {
-                    "temperature": 0.72,
+                    "temperature": 0.55,
+                    "top_p": 0.9,
+                    "repeat_penalty": 1.1,
                     "num_predict": 512,
                 },
             }
@@ -298,6 +300,8 @@ User:
                 data = self._post_json(self.chat_url, chat_payload, timeout=60)
                 msg = data.get("message") or {}
                 content = _THINK_RE.sub("", msg.get("content") or data.get("response") or "").strip()
+                if len(content) >= 2 and content[0] == '"' and content[-1] == '"':
+                    content = content[1:-1].strip()
                 if content:
                     return content
             except Exception:
@@ -310,13 +314,17 @@ User:
                 "stream": False,
                 "think": False,
                 "options": {
-                    "temperature": 0.72,
+                    "temperature": 0.55,
+                    "top_p": 0.9,
+                    "repeat_penalty": 1.1,
                     "num_predict": 512,
                 },
             }
             try:
                 data = self._post_json(self.generate_url, generate_payload, timeout=60)
                 content = _THINK_RE.sub("", data.get("response", "")).strip()
+                if len(content) >= 2 and content[0] == '"' and content[-1] == '"':
+                    content = content[1:-1].strip()
                 if content:
                     return content
             except Exception:

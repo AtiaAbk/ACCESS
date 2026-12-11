@@ -248,14 +248,33 @@ class AccessEngine:
     # ========================================================
 
     def _build_live_system_context(self) -> str:
-        """Provide lightweight live telemetry to conversational LLMs."""
+        """Provide accurate live telemetry to conversational LLMs."""
         now_str = datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
         sec_mode = getattr(self.smart_home, "security_mode", "Disarmed")
-        return (
-            f"Current local date & time: {now_str}\n"
-            f"Host OS: {platform.system()} {platform.release()}\n"
-            f"Smart Home Security Mode: {sec_mode}"
-        )
+        lines = [
+            f"Current local date & time: {now_str}",
+            f"Host OS: {platform.system()} {platform.release()}",
+            f"Smart Home Security Mode: {sec_mode}",
+        ]
+        try:
+            snap = self.monitor.snapshot()
+            battery_str = (
+                f"{snap.battery_percent:.0f}% ({'charging' if snap.battery_plugged else 'on battery'})"
+                if snap.battery_percent is not None
+                else "Desktop / AC power"
+            )
+            lines.append(
+                f"Hardware: CPU {snap.cpu_percent:.0f}%, RAM {snap.memory_percent:.0f}%, "
+                f"Disk {snap.disk_percent:.0f}%, Battery: {battery_str}"
+            )
+        except Exception:
+            pass
+        try:
+            reminders = self.reminders.list_reminders()
+            lines.append(f"Active reminders: {len(reminders)}")
+        except Exception:
+            pass
+        return "\n".join(lines)
 
     def _chat_with_llm(self, user_input: str) -> str:
         """
