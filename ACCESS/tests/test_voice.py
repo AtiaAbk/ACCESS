@@ -29,3 +29,15 @@ class VoiceServiceTests(TestCase):
             (True, "turn on dark mode"),
         )
         self.assertEqual(VoiceService.extract_wake_command("just talking normally"), (False, ""))
+
+    def test_sleep_and_quit_phrases_and_female_voice(self):
+        self.assertTrue(VoiceService.is_sleep_phrase("Bye Access"))
+        self.assertTrue(VoiceService.is_sleep_phrase("goodbye access"))
+        self.assertFalse(VoiceService.is_sleep_phrase("hello world"))
+
+        self.assertTrue(VoiceService.is_quit_phrase("Access, quit the program"))
+        self.assertTrue(VoiceService.is_quit_phrase("quit the program"))
+        self.assertFalse(VoiceService.is_quit_phrase("open calculator"))
+
+        service = VoiceService()
+        self.assertIn(service.voice_id, VoiceService.FEMALE_MAC_VOICES)

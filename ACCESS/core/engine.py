@@ -11,6 +11,7 @@ from pathlib import Path
 from datetime import datetime
 
 from ai.decision_engine import AIDecisionEngine
+from ai.knowledge_store import KnowledgeStore
 from ai.local_llm import JARVIS_SYSTEM_PROMPT, LocalLLM
 from ai.reinforcement import RLAgent
 from core.router import IntentRouter
@@ -66,6 +67,7 @@ class AccessEngine:
         self.ai = AIDecisionEngine(local_llm=self.local_llm)
 
         self.rl = RLAgent()
+        self.knowledge = KnowledgeStore()
 
         # Compatibility alias
         self.system_tools = self.system
@@ -255,6 +257,15 @@ class AccessEngine:
             return reminder_resp
 
         # ----------------------------------------------------
+        # 6b. USER-TAUGHT PERSISTENT KNOWLEDGE
+        # ----------------------------------------------------
+
+        knowledge_resp = self.knowledge.handle_command(command)
+        if knowledge_resp:
+            self._save_memory(command, knowledge_resp)
+            return knowledge_resp
+
+        # ----------------------------------------------------
         # 7. SAFE MATH CALCULATION
         # ----------------------------------------------------
 
@@ -325,6 +336,10 @@ class AccessEngine:
             lines.append(f"Active reminders: {len(reminders)}")
         except Exception:
             pass
+        knowledge_block = self.knowledge.as_prompt_block()
+        if knowledge_block:
+            lines.append("")
+            lines.append(knowledge_block)
         return "\n".join(lines)
 
     def _chat_with_llm(self, user_input: str) -> str:

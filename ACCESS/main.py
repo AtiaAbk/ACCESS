@@ -381,7 +381,7 @@ def show_about():
 # ============================================================
 
 def _run_wake_word_loop(engine):
-    """Listen continuously for 'Hey ACCESS' and execute spoken commands."""
+    """Listen continuously for 'Hey ACCESS' / 'Bye Access' / 'Quit the program'."""
     from voice import VoiceError, VoiceService
 
     voice = VoiceService()
@@ -393,42 +393,44 @@ def _run_wake_word_loop(engine):
 
     console.print(
         "[bold green]🎙️ Voice Wake-Word Mode Active![/bold green] "
-        "[dim]Say 'Hey ACCESS' followed by a command. Press Ctrl+C to return to text mode.[/dim]"
+        "[dim]Say 'Hey Access' to wake, 'Bye Access' for standby, or 'Access, quit the program' to exit.[/dim]"
     )
     console.print()
 
+    active = False
     while engine.running:
         try:
-            woke_up, trailing = voice.listen_for_wake_word(timeout=3.0, phrase_time_limit=5.0)
+            if not active:
+                woke_up, trailing = voice.listen_for_wake_word(timeout=3.0, phrase_time_limit=4.5)
+                if not woke_up:
+                    continue
+                active = True
+                spoken = trailing
+                if not spoken:
+                    console.print("[bold cyan]ACCESS:[/bold cyan] Yes, I'm listening.")
+                    voice.speak("Yes, I'm listening.")
+                    continue
+            else:
+                spoken = voice.listen(timeout=5.0, phrase_time_limit=10.0)
         except KeyboardInterrupt:
             console.print("\n[yellow]Returning to text mode.[/yellow]\n")
             return
-        except VoiceError as err:
-            console.print(f"[red]Voice error:[/red] {err}")
-            return
-
-        if not woke_up:
+        except VoiceError:
             continue
 
-        spoken = trailing
-        if not spoken:
-            console.print("[bold cyan]ACCESS:[/bold cyan] Yes, boss? Listening...")
-            voice.speak("Yes, boss?")
-            try:
-                spoken = voice.listen(timeout=6.0, phrase_time_limit=10.0)
-            except KeyboardInterrupt:
-                console.print("\n[yellow]Returning to text mode.[/yellow]\n")
-                return
-            except VoiceError as err:
-                console.print(f"[yellow]{err}[/yellow]")
-                continue
-
         console.print(f"[bold white]You (voice):[/bold white] {spoken}")
-        lowered = spoken.strip().lower()
-        if lowered in {"stop listening", "text mode", "sleep voice"}:
-            console.print("[yellow]Returning to text mode.[/yellow]\n")
-            voice.speak("Returning to text mode.")
+
+        if VoiceService.is_quit_phrase(spoken):
+            console.print("[cyan]ACCESS:[/cyan] Shutting down ACCESS. Goodbye.")
+            voice.speak("Shutting down ACCESS. Goodbye.")
+            engine.running = False
             return
+
+        if VoiceService.is_sleep_phrase(spoken):
+            active = False
+            console.print("[yellow]ACCESS: Going on standby. Say 'Hey Access' when you need me.[/yellow]\n")
+            voice.speak("Going on standby. Say Hey Access when you need me.")
+            continue
 
         with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
             response = engine.process(spoken)
@@ -607,21 +609,39 @@ def start_access(voice_mode: bool = False):
 # ============================================================
 
 def main():
-    """Application entry point — runs the Rich terminal CLI interface."""
+    """Application entry point — launches the modern GUI by default, or --cli / --voice."""
 
     parser = argparse.ArgumentParser(description=APP_FULL_NAME)
     parser.add_argument(
         "--cli",
         action="store_true",
-        help="run the terminal interface (default)",
+        help="run the terminal CLI interface",
     )
     parser.add_argument(
         "--voice",
         action="store_true",
-        help="start in 'Hey ACCESS' hands-free voice wake-word mode",
+        help="start in headless 'Hey ACCESS' hands-free voice wake-word mode",
     )
     args = parser.parse_args()
-    start_access(voice_mode=args.voice)
+
+    if args.voice:
+        start_access(voice_mode=True)
+        return
+
+    if args.cli:
+        start_access(voice_mode=False)
+        return
+
+    try:
+        from ui.gui import start_gui
+
+        start_gui()
+    except Exception as error:
+        _load_terminal_ui()
+        console.print(
+            f"[yellow]GUI unavailable ({error}). Starting terminal mode.[/yellow]"
+        )
+        start_access(voice_mode=False)
 
 
 if __name__ == "__main__":

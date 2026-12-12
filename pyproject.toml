@@ -31,7 +31,7 @@ access = "main:main"
 
 [tool.setuptools]
 package-dir = {"" = "ACCESS"}
-py-modules = ["main"]
+py-modules = ["main", "access_ai"]
 
 [tool.setuptools.packages.find]
 where = ["ACCESS"]

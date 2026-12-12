@@ -78,6 +78,22 @@ class SecurityAndRLTests(unittest.TestCase):
         self.assertEqual(router.route("maximum brightness").name, "brightness_max")
         self.assertEqual(router.route("minimum brightness").name, "brightness_min")
 
+    def test_knowledge_store_and_reusable_sdk(self):
+        import tempfile
+        from ai.knowledge_store import KnowledgeStore
+        from access_ai import AccessAI
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ks = KnowledgeStore(Path(tmp) / "instructions.json")
+            res = ks.handle_command("remember that I prefer concise Python code")
+            self.assertIn("permanent knowledge base", res)
+            self.assertIn("concise Python code", ks.as_prompt_block())
+            self.assertEqual(ks.remove("concise Python"), 1)
+
+        sdk = AccessAI(speak=False)
+        self.assertTrue(len(sdk.knowledge()) >= 1)
+        self.assertIn("Reinforcement Learning Policy Status", sdk.rl_stats())
+
 
 if __name__ == "__main__":
     unittest.main()

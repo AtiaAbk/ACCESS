@@ -32,6 +32,8 @@ class VoiceNotUnderstood(VoiceError):
 class VoiceService:
     """Provide offline microphone transcription and queued speech output."""
 
+    FEMALE_MAC_VOICES = ("Samantha", "Karen", "Moira", "Tessa", "Kathy")
+
     def __init__(
         self,
         language: str = "en-US",
@@ -43,11 +45,25 @@ class VoiceService:
         self.language = language
         self.rate = rate
         self.volume = max(0.0, min(1.0, volume))
+        if voice_id is None and platform.system() == "Darwin":
+            voice_id = self._default_mac_female_voice()
         self.voice_id = voice_id
         self.microphone_index = microphone_index
         self._speech_queue: queue.Queue[str | None] = queue.Queue()
         self._speech_thread: threading.Thread | None = None
         self._thread_lock = threading.Lock()
+
+    @classmethod
+    def _default_mac_female_voice(cls) -> str:
+        try:
+            res = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=2)
+            available = {line.split()[0] for line in res.stdout.splitlines() if line.strip()}
+            for candidate in cls.FEMALE_MAC_VOICES:
+                if candidate in available:
+                    return candidate
+        except Exception:
+            pass
+        return "Samantha"
 
     @property
     def can_listen(self) -> bool:
@@ -119,6 +135,15 @@ class VoiceService:
         r"^(?:hey|hi|ok|okay|hello)?\s*(?:access|axis|excess|axes)\b[\s,.:;!?-]*(.*)$",
         re.IGNORECASE,
     )
+    _SLEEP_PATTERN = re.compile(
+        r"\b(?:bye|goodbye|good\s+bye|sleep|standby|go\s+to\s+sleep|mute\s+yourself)\s+(?:access|axis|excess)\b"
+        r"|\b(?:access|axis|excess)\s+(?:sleep|standby|go\s+to\s+sleep|stop\s+listening)\b",
+        re.IGNORECASE,
+    )
+    _QUIT_PATTERN = re.compile(
+        r"\b(?:quit|exit|close|terminate|shut\s*down)\s+(?:the\s+)?(?:program|application|app|access)\b",
+        re.IGNORECASE,
+    )
 
     @classmethod
     def extract_wake_command(cls, transcript: str) -> tuple[bool, str]:
@@ -134,6 +159,18 @@ class VoiceService:
             return (False, "")
         trailing = (match.group(1) or "").strip()
         return (True, trailing)
+
+    @classmethod
+    def is_sleep_phrase(cls, transcript: str) -> bool:
+        """Return True if the user said 'Bye Access' / standby phrase."""
+        cleaned = " ".join((transcript or "").strip().split())
+        return bool(cleaned and cls._SLEEP_PATTERN.search(cleaned))
+
+    @classmethod
+    def is_quit_phrase(cls, transcript: str) -> bool:
+        """Return True if the user said 'Quit the program' / 'Access, quit the program'."""
+        cleaned = " ".join((transcript or "").strip().split())
+        return bool(cleaned and cls._QUIT_PATTERN.search(cleaned))
 
     def listen_for_wake_word(self, timeout: float = 3.0, phrase_time_limit: float = 4.0) -> tuple[bool, str]:
         """Listen briefly and return (True, trailing_command) if 'Hey ACCESS' is heard."""
@@ -310,13 +347,14 @@ class VoiceService:
                 except Exception:
                     pass
 
-            # Backend 3: Windows PowerShell speech
+            # Backend 3: Windows PowerShell speech (female voice preferred)
             if platform.system() == "Windows":
                 try:
                     escaped = text.replace('"', '`"').replace("'", "''")
                     ps_cmd = (
                         "Add-Type -AssemblyName System.Speech; "
                         "$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                        "try { $synth.SelectVoiceByHints([System.Speech.Synthesis.VoiceGender]::Female) } catch {}; "
                         f"$synth.Speak('{escaped}');"
                     )
                     subprocess.run(
@@ -343,6 +381,7 @@ class VoiceService:
 
         value = str(text or "")
         value = re.sub(r"```.*?```", " Code block omitted. ", value, flags=re.DOTALL)
+        value = re.sub(r"\[/?[a-zA-Z0-9_ ]+\]", "", value)
         value = re.sub(r"[`*_#>]", "", value)
         value = re.sub(r"https?://\S+", "link", value)
         value = re.sub(r"\s+", " ", value).strip()
