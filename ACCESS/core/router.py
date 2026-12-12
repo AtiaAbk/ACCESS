@@ -199,6 +199,10 @@ class IntentRouter:
         "bye": "exit",
         "goodbye": "exit",
         "close access": "exit",
+        "exit access": "exit",
+        "quit access": "exit",
+        "exit now": "exit",
+        "please exit": "exit",
     }
 
     def _clean(self, text: str) -> str:
@@ -376,6 +380,12 @@ class IntentRouter:
             return Intent("smart_home", command, 1.0)
         if re.search(r"\b(?:turn on|turn off|switch on|switch off)\s+(?:the\s+)?(?:living room|bedroom|kitchen|balcony|water pump|curtain|light|pump)\b", normalized, re.I):
             return Intent("smart_home", command, 1.0)
+
+        # Brightness max/min/up/down (including common typo 'brighness')
+        if re.search(r"\b(?:max|maximum|full|100%?)\b.*\bbrigh?t?ness\b|\bbrigh?t?ness\b.*\b(?:max|maximum|full|100%?)\b", normalized, re.I):
+            return Intent("brightness_max", confidence=1.0)
+        if re.search(r"\b(?:min|minimum|lowest)\b.*\bbrigh?t?ness\b|\bbrigh?t?ness\b.*\b(?:min|minimum|lowest)\b", normalized, re.I):
+            return Intent("brightness_min", confidence=1.0)
 
         # Dark / Light mode with optional articles and "turn off" / "disable"
         if re.search(r"\b(?:turn\s+off|switch\s+off|disable)\s+(?:the\s+)?dark\s*mode\b|\bdark\s*mode\s+off\b", normalized, re.I):

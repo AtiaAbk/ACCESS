@@ -100,6 +100,9 @@ class AIDecisionEngine:
                 "",
                 None,
                 "unknown",
+                "shutdown",
+                "restart",
+                "sleep",
             }:
 
                 intent = llm_intent

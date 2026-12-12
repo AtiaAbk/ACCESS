@@ -58,6 +58,26 @@ class SecurityAndRLTests(unittest.TestCase):
         self.assertIn("Reinforcement Learning Policy Status", stats)
         self.assertIn("Learned User Corrections: 1", stats)
 
+    def test_exit_always_exits_even_during_shutdown_confirmation(self):
+        engine = AccessEngine()
+        engine.memory = MemoryDatabase(":memory:")
+        engine.rl = RLAgent(":memory:")
+
+        req = engine.process("shutdown")
+        self.assertIn("Shutdown requested", req)
+        self.assertEqual(engine.pending_action, "shutdown")
+
+        exit_res = engine.process("exit")
+        self.assertEqual(exit_res, "Session terminated safely.")
+        self.assertFalse(engine.running)
+        self.assertIsNone(engine.pending_action)
+
+    def test_max_brightness_routing(self):
+        router = IntentRouter()
+        self.assertEqual(router.route("increase brighness in max").name, "brightness_max")
+        self.assertEqual(router.route("maximum brightness").name, "brightness_max")
+        self.assertEqual(router.route("minimum brightness").name, "brightness_min")
+
 
 if __name__ == "__main__":
     unittest.main()

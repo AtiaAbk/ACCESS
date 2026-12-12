@@ -469,17 +469,21 @@ class SystemControl:
                 )
 
             try:
-                delta = "+0.1" if direction == "up" else "-0.1"
+                if direction == "max":
+                    arg, msg = "1.0", "Brightness set to maximum (100%)."
+                elif direction == "min":
+                    arg, msg = "0.15", "Brightness set to minimum."
+                elif direction == "up":
+                    arg, msg = "+0.1", "Brightness increased."
+                else:
+                    arg, msg = "-0.1", "Brightness decreased."
 
                 subprocess.run(
-                    ["brightness", delta],
+                    ["brightness", arg],
                     check=True,
                 )
 
-                if direction == "up":
-                    return "Brightness increased."
-
-                return "Brightness decreased."
+                return msg
 
             except subprocess.CalledProcessError:
                 return (
@@ -511,6 +515,14 @@ class SystemControl:
     def brightness_down(self) -> str:
         """Decrease display brightness."""
         return self._change_brightness("down")
+
+    def brightness_max(self) -> str:
+        """Set display brightness to maximum."""
+        return self._change_brightness("max")
+
+    def brightness_min(self) -> str:
+        """Set display brightness to minimum."""
+        return self._change_brightness("min")
 
     # =====================================================
     # APPEARANCE / DARK MODE

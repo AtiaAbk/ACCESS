@@ -131,6 +131,22 @@ class AccessEngine:
             return "Please enter a message."
 
         # ----------------------------------------------------
+        # 0. ALWAYS ALLOW SAFE EXIT FROM ACCESS
+        # ----------------------------------------------------
+
+        if command.lower().strip() in {
+            "exit", "quit", "bye", "goodbye",
+            "exit access", "quit access", "close access",
+            "exit now", "please exit",
+        }:
+            self.pending_action = None
+            self.pending_target = ""
+            self.running = False
+            resp = "Session terminated safely."
+            self._save_memory(command, resp)
+            return resp
+
+        # ----------------------------------------------------
         # 1. PENDING CONFIRMATION
         # ----------------------------------------------------
 
@@ -521,6 +537,12 @@ class AccessEngine:
 
         if intent_name == "brightness_down":
             return self.system.brightness_down()
+
+        if intent_name == "brightness_max":
+            return self.system.brightness_max()
+
+        if intent_name == "brightness_min":
+            return self.system.brightness_min()
 
         # ----------------------------------------------------
         # DARK MODE
@@ -923,11 +945,11 @@ class AccessEngine:
                 target,
             )
 
+        action_label = (self.pending_action or "action").replace("_", " ").upper()
         return (
-            "Confirmation required.\n"
-            "Type 'yes', 'sure', or 'ok' "
-            "to continue.\n"
-            "Type 'cancel' to abort."
+            f"Confirmation required for {action_label}.\n"
+            "Type 'yes', 'sure', or 'ok' to continue.\n"
+            "Type 'cancel' to abort, or 'exit' to close ACCESS."
         )
 
     # ========================================================
