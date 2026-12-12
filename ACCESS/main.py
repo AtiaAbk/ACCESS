@@ -380,7 +380,66 @@ def show_about():
 # START ACCESS
 # ============================================================
 
-def start_access():
+def _run_wake_word_loop(engine):
+    """Listen continuously for 'Hey ACCESS' and execute spoken commands."""
+    from voice import VoiceError, VoiceService
+
+    voice = VoiceService()
+    if not voice.can_listen:
+        console.print(
+            "[red]Microphone support is unavailable. Check PyAudio/SpeechRecognition.[/red]"
+        )
+        return
+
+    console.print(
+        "[bold green]🎙️ Voice Wake-Word Mode Active![/bold green] "
+        "[dim]Say 'Hey ACCESS' followed by a command. Press Ctrl+C to return to text mode.[/dim]"
+    )
+    console.print()
+
+    while engine.running:
+        try:
+            woke_up, trailing = voice.listen_for_wake_word(timeout=3.0, phrase_time_limit=5.0)
+        except KeyboardInterrupt:
+            console.print("\n[yellow]Returning to text mode.[/yellow]\n")
+            return
+        except VoiceError as err:
+            console.print(f"[red]Voice error:[/red] {err}")
+            return
+
+        if not woke_up:
+            continue
+
+        spoken = trailing
+        if not spoken:
+            console.print("[bold cyan]ACCESS:[/bold cyan] Yes, boss? Listening...")
+            voice.speak("Yes, boss?")
+            try:
+                spoken = voice.listen(timeout=6.0, phrase_time_limit=10.0)
+            except KeyboardInterrupt:
+                console.print("\n[yellow]Returning to text mode.[/yellow]\n")
+                return
+            except VoiceError as err:
+                console.print(f"[yellow]{err}[/yellow]")
+                continue
+
+        console.print(f"[bold white]You (voice):[/bold white] {spoken}")
+        lowered = spoken.strip().lower()
+        if lowered in {"stop listening", "text mode", "sleep voice"}:
+            console.print("[yellow]Returning to text mode.[/yellow]\n")
+            voice.speak("Returning to text mode.")
+            return
+
+        with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
+            response = engine.process(spoken)
+
+        console.print()
+        console.print(f"[cyan]ACCESS:[/cyan] {response}")
+        console.print()
+        voice.speak(response)
+
+
+def start_access(voice_mode: bool = False):
     """Start ACCESS."""
 
     _load_terminal_ui()
@@ -416,6 +475,9 @@ def start_access():
     )
 
     console.print()
+
+    if voice_mode:
+        _run_wake_word_loop(engine)
 
     # --------------------------------------------------------
     # MAIN LOOP
@@ -466,6 +528,29 @@ def start_access():
             console.print()
             show_about()
             console.print()
+            continue
+
+        if command_lower in {"wake", "voice mode", "hey access"}:
+            console.print()
+            _run_wake_word_loop(engine)
+            continue
+
+        if command_lower in {"voice", "listen"}:
+            from voice import VoiceError, VoiceService
+
+            voice = VoiceService()
+            try:
+                console.print("[cyan]🎙️ Listening...[/cyan]")
+                spoken = voice.listen(timeout=6.0, phrase_time_limit=10.0)
+                console.print(f"[bold white]You (voice):[/bold white] {spoken}")
+                with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
+                    response = engine.process(spoken)
+                console.print()
+                console.print(f"[cyan]ACCESS:[/cyan] {response}")
+                console.print()
+                voice.speak(response)
+            except VoiceError as err:
+                console.print(f"[yellow]{err}[/yellow]")
             continue
 
         # ----------------------------------------------------
@@ -530,8 +615,13 @@ def main():
         action="store_true",
         help="run the terminal interface (default)",
     )
-    parser.parse_args()
-    start_access()
+    parser.add_argument(
+        "--voice",
+        action="store_true",
+        help="start in 'Hey ACCESS' hands-free voice wake-word mode",
+    )
+    args = parser.parse_args()
+    start_access(voice_mode=args.voice)
 
 
 if __name__ == "__main__":

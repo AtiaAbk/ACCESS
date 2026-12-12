@@ -115,6 +115,64 @@ class VoiceService:
             raise VoiceNotUnderstood("I couldn't understand that. Please try again.")
         return transcript
 
+    _WAKE_PATTERN = re.compile(
+        r"^(?:hey|hi|ok|okay|hello)?\s*(?:access|axis|excess|axes)\b[\s,.:;!?-]*(.*)$",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def extract_wake_command(cls, transcript: str) -> tuple[bool, str]:
+        """
+        Check whether a transcript starts with a 'Hey ACCESS' wake phrase.
+        Returns (woke_up, trailing_command).
+        """
+        cleaned = " ".join((transcript or "").strip().split())
+        if not cleaned:
+            return (False, "")
+        match = cls._WAKE_PATTERN.match(cleaned)
+        if not match:
+            return (False, "")
+        trailing = (match.group(1) or "").strip()
+        return (True, trailing)
+
+    def listen_for_wake_word(self, timeout: float = 3.0, phrase_time_limit: float = 4.0) -> tuple[bool, str]:
+        """Listen briefly and return (True, trailing_command) if 'Hey ACCESS' is heard."""
+        if not self.can_listen:
+            raise VoiceUnavailable(
+                "Microphone support is not installed. Reinstall the project requirements."
+            )
+
+        import speech_recognition as sr
+
+        recognizer = sr.Recognizer()
+        recognizer.dynamic_energy_threshold = True
+        try:
+            with sr.Microphone(device_index=self.microphone_index) as source:
+                recognizer.adjust_for_ambient_noise(source, duration=0.25)
+                audio = recognizer.listen(
+                    source,
+                    timeout=timeout,
+                    phrase_time_limit=phrase_time_limit,
+                )
+        except sr.WaitTimeoutError:
+            return (False, "")
+        except (AttributeError, OSError) as error:
+            raise VoiceUnavailable(
+                "No working microphone was found. Check the device and microphone permission."
+            ) from error
+
+        # Try Google first for higher wake-word accuracy, then PocketSphinx offline
+        transcript = ""
+        try:
+            transcript = recognizer.recognize_google(audio, language=self.language)
+        except Exception:
+            try:
+                transcript = recognizer.recognize_sphinx(audio, language=self.language)
+            except Exception:
+                return (False, "")
+
+        return self.extract_wake_command(str(transcript))
+
     def speak(self, text: str) -> bool:
         """Queue text for non-blocking offline speech output."""
 

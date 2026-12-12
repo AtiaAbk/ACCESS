@@ -17,3 +17,15 @@ class VoiceServiceTests(TestCase):
             "**Open** https://example.com\n```python\nprint('hidden')\n```"
         )
         self.assertEqual("Open link Code block omitted.", text)
+
+    def test_wake_word_extraction(self):
+        self.assertEqual(VoiceService.extract_wake_command("hey access"), (True, ""))
+        self.assertEqual(
+            VoiceService.extract_wake_command("Hey Access, what time is it"),
+            (True, "what time is it"),
+        )
+        self.assertEqual(
+            VoiceService.extract_wake_command("ok axis turn on dark mode"),
+            (True, "turn on dark mode"),
+        )
+        self.assertEqual(VoiceService.extract_wake_command("just talking normally"), (False, ""))
