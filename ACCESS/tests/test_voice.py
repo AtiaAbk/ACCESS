@@ -25,7 +25,7 @@ class VoiceServiceTests(TestCase):
             (True, "what time is it"),
         )
         self.assertEqual(
-            VoiceService.extract_wake_command("ok axis turn on dark mode"),
+            VoiceService.extract_wake_command("ok access turn on dark mode"),
             (True, "turn on dark mode"),
         )
         self.assertEqual(VoiceService.extract_wake_command("just talking normally"), (False, ""))

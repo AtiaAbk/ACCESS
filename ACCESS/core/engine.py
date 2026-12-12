@@ -12,11 +12,15 @@ from datetime import datetime
 
 from ai.decision_engine import AIDecisionEngine
 from ai.knowledge_store import KnowledgeStore
+from ai.llm_brain import LLMBrain
 from ai.local_llm import JARVIS_SYSTEM_PROMPT, LocalLLM
 from ai.reinforcement import RLAgent
 from ai.speech_corrector import correct_input
+from core.command_router import CommandRouter
 from core.router import IntentRouter
+from core.state_manager import AssistantMode, AssistantState, StateManager
 from memory.database import MemoryDatabase
+from tools.desktop_tools import DesktopToolbox
 from tools.system_tools import SystemControl
 from app.reminders import ReminderService
 from app.system_monitor import SystemMonitor, format_bytes, format_duration
@@ -57,11 +61,16 @@ class AccessEngine:
         # CORE COMPONENTS
         # ----------------------------------------------------
 
-        self.router = IntentRouter()
+        self.state_manager = StateManager()
+
+        self.command_router = CommandRouter()
+        self.router = self.command_router.intent_router
 
         self.local_llm = LocalLLM()
+        self.llm_brain = LLMBrain(self.local_llm, self.state_manager)
 
         self.system = SystemControl()
+        self.toolbox = DesktopToolbox(self.system)
 
         self.memory = MemoryDatabase()
 
@@ -113,19 +122,20 @@ class AccessEngine:
     # MAIN PROCESSOR
     # ========================================================
 
-    def process(self, user_input: str) -> str:
+    def process(self, user_input: str, from_voice: bool = False) -> str:
         """
         Main ACCESS processing pipeline.
 
         Processing Priority:
+        0. Safe exit / quit & mode switches (CommandRouter)
         1. Pending confirmation check
         2. Fast date / time / day queries (deterministic, zero latency)
         3. Deterministic command routing (explicit desktop & system tasks)
         4. AI Decision Engine (Goal Detector, Compound Plans, Memory Fallback)
         5. Smart Home & Security device commands
-        6. Reminders & Scheduling
+        6. Reminders & Scheduling / Persistent Knowledge
         7. Safe math evaluation
-        8. Natural Conversation (Local LLM -> Cloud Gemini -> Offline Heuristics)
+        8. Natural Conversation / Tool Calling (LLMBrain -> Gemini -> Offline)
         """
 
         command = correct_input(user_input)
@@ -134,18 +144,28 @@ class AccessEngine:
             return "Please enter a message."
 
         # ----------------------------------------------------
-        # 0. ALWAYS ALLOW SAFE EXIT FROM ACCESS
+        # 0. QUIT & MODE SWITCHES (Rule-based BEFORE LLM)
         # ----------------------------------------------------
 
-        if command.lower().strip() in {
-            "exit", "quit", "bye", "goodbye",
-            "exit access", "quit access", "close access",
-            "exit now", "please exit",
-        }:
+        top_intent = self.command_router.route(command, from_voice=from_voice)
+        if top_intent.name == "quit_program":
             self.pending_action = None
             self.pending_target = ""
             self.running = False
-            resp = "Session terminated safely."
+            self.state_manager.request_shutdown()
+            resp = "Okay Boss, shutting down. See you!"
+            self._save_memory(command, resp)
+            return resp
+
+        if top_intent.name == "mode_text":
+            self.state_manager.set_mode(AssistantMode.TEXT)
+            resp = "Bye Boss, I'm here in text."
+            self._save_memory(command, resp)
+            return resp
+
+        if top_intent.name == "mode_voice":
+            self.state_manager.set_mode(AssistantMode.VOICE)
+            resp = "Voice is back, Boss."
             self._save_memory(command, resp)
             return resp
 
@@ -283,6 +303,63 @@ class AccessEngine:
         self._save_memory(command, response)
         return response
 
+    def stream_process(self, user_input: str, from_voice: bool = False, gen_id: int | None = None):
+        """
+        Yield sentence chunks for streaming TTS:
+        - Deterministic / tool commands execute immediately and yield 1 crisp confirmation.
+        - Open-ended chat streams sentence-by-sentence from LLMBrain so TTS starts on sentence #1.
+        """
+        command = correct_input(user_input)
+        if not command:
+            yield "Please enter a message."
+            return
+
+        # Fast path: anything handled deterministically by router / AI goal / smart home / reminders / math
+        top_intent = self.command_router.route(command, from_voice=from_voice)
+        if (
+            self.pending_action is not None
+            or top_intent.name not in {"unknown", "empty"}
+            or self._handle_datetime_query(command) is not None
+            or self._looks_like_action_request(command)
+        ):
+            yield self.process(command, from_voice=from_voice)
+            return
+
+        # Check smart home / reminders / knowledge / math before streaming chat
+        if (
+            self.smart_home.handle_command(command)
+            or self.reminders.interpret(command)
+            or self.knowledge.handle_command(command)
+            or self._handle_math(command) is not None
+        ):
+            yield self.process(command, from_voice=from_voice)
+            return
+
+        # Stream open-ended chat sentence by sentence
+        self.rl.observe_turn(command)
+        rl_context, rl_arm, rl_guidance = self.rl.get_policy_guidance(command)
+        system_context = f"{self._build_live_system_context()}\n\n{rl_guidance}"
+        recent = self.get_recent_memory(6)
+
+        if self.local_llm.is_available():
+            chunks = []
+            for sentence in self.llm_brain.stream_chat_sentences(
+                command, history=recent, extra_context=system_context, gen_id=gen_id
+            ):
+                if self.state_manager.is_interrupted(gen_id):
+                    return
+                chunks.append(sentence)
+                yield sentence
+            if chunks:
+                full = " ".join(chunks)
+                self.rl.register_episode(command, full, rl_context, rl_arm)
+                self._save_memory(command, full)
+                return
+
+        fallback = self._chat_with_llm(command)
+        self._save_memory(command, fallback)
+        yield fallback
+
     # ========================================================
     # CONVERSATIONAL AGENT (MULTI-TIERED)
     # ========================================================
@@ -353,10 +430,25 @@ class AccessEngine:
         rl_context, rl_arm, rl_guidance = self.rl.get_policy_guidance(user_input)
         system_context = f"{self._build_live_system_context()}\n\n{rl_guidance}"
 
-        # Tier 1: Local Ollama
+        # Tier 1: Local Ollama via LLMBrain (tool calling if action-like, else concise chat)
         if self.local_llm.is_available():
             try:
-                recent = self.get_recent_memory(8)
+                recent = self.get_recent_memory(6)
+                if self._looks_like_action_request(user_input) or any(
+                    w in user_input.lower() for w in ("khole", "kholo", "koro", "nao", "bondho", "open", "close", "copy", "paste")
+                ):
+                    planned = self.llm_brain.plan_tool_or_reply(
+                        user_input, history=recent, extra_context=system_context
+                    )
+                    if isinstance(planned, dict):
+                        if planned.get("tool"):
+                            tool_resp = self.toolbox.execute_tool(planned["tool"], planned.get("args", {}))
+                            self.rl.register_episode(user_input, tool_resp, rl_context, rl_arm)
+                            return tool_resp
+                        if planned.get("reply"):
+                            reply_text = planned["reply"]
+                            self.rl.register_episode(user_input, reply_text, rl_context, rl_arm)
+                            return reply_text
 
                 chat_method = getattr(self.local_llm, "chat", None)
                 if callable(chat_method):

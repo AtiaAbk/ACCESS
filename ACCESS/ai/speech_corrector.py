@@ -21,8 +21,8 @@ _PHRASE_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bintroduse\b", re.I), "introduce"),
     (re.compile(r"\byourslf\b|\byour\s+self\b", re.I), "yourself"),
     (re.compile(r"\bhe\s+is\s+injurious\b", re.I), "introduce yourself"),
-    (re.compile(r"\bhey\s+(?:axis|excess|axes)\b", re.I), "hey access"),
-    (re.compile(r"\bbye\s+(?:axis|excess|axes)\b", re.I), "bye access"),
+    (re.compile(r"\bhey\s+(?:excess|axes)\b", re.I), "hey access"),
+    (re.compile(r"\bbye\s+(?:excess|axes)\b", re.I), "bye access"),
 )
 
 _KNOWN_COMMANDS: tuple[str, ...] = (

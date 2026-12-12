@@ -200,16 +200,18 @@ class VoiceService:
         return transcript
 
     _WAKE_PATTERN = re.compile(
-        r"(?:^|\b)(?:hey|hi|ok|okay|hello|yo)?\s*(?:access|axis|excess|axes)\b[\s,.:;!?-]*(.*)$",
+        r"(?:^|\b)(?:hey|hi|ok|okay|hello|yo)?\s*(?:access|excess|axes|অ্যাক্সেস|একসেস|এক্সেস)\b[\s,.:;!?-]*(.*)$",
         re.IGNORECASE,
     )
     _SLEEP_PATTERN = re.compile(
-        r"\b(?:bye|goodbye|good\s+bye|sleep|standby|go\s+to\s+sleep|mute\s+yourself)\s+(?:access|axis|excess)\b"
-        r"|\b(?:access|axis|excess)\s+(?:sleep|standby|go\s+to\s+sleep|stop\s+listening)\b",
+        r"\b(?:ok|okay)?\s*(?:access|excess)\s+(?:bye|sleep|standby)\b"
+        r"|\b(?:bye|goodbye|good\s+bye|sleep|standby)\s+(?:access|excess)\b"
+        r"|ওকে\s+অ্যাক্সেস\s+বাই|অ্যাক্সেস\s+বাই",
         re.IGNORECASE,
     )
     _QUIT_PATTERN = re.compile(
-        r"\b(?:quit|exit|close|terminate|shut\s*down)\s+(?:the\s+)?(?:program|application|app|access)\b",
+        r"\b(?:access[, ]+)?(?:quit|exit|close|turn\s+off|terminate|shut\s*down)\s+(?:the\s+)?(?:program|application|app|yourself|access)\b"
+        r"|প্রোগ্রামটা?\s*বন্ধ\s*করো",
         re.IGNORECASE,
     )
 

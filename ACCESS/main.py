@@ -381,72 +381,95 @@ def show_about():
 # ============================================================
 
 def _run_wake_word_loop(engine):
-    """Listen continuously for 'Hey ACCESS' / 'Bye Access' / 'Quit the program'."""
-    from voice import VoiceError, VoiceService
+    """Terminal voice + simultaneous text mode using WakeWordListener, TTSEngine, and StateManager."""
+    from core.state_manager import AssistantMode, AssistantState
+    from voice.tts_engine import TTSEngine
+    from voice.wake_listener import WakeWordListener
 
-    voice = VoiceService()
-    if not voice.can_listen:
-        console.print(
-            "[red]Microphone support is unavailable. Check PyAudio/SpeechRecognition.[/red]"
-        )
+    state = engine.state_manager
+    tts = TTSEngine(state)
+    listener = WakeWordListener(state, tts)
+
+    if not listener.can_listen:
+        console.print("[red]Microphone support unavailable. Staying in text mode.[/red]")
+        state.set_mode(AssistantMode.TEXT)
         return
 
     console.print(
-        "[bold green]🎙️ Voice Wake-Word Mode Active![/bold green] "
-        "[dim]Say 'Hey Access' to wake, 'Bye Access' for standby, or 'Access, quit the program' to exit.[/dim]"
+        "[bold green]🎙️ Voice Mode Active![/bold green] "
+        "[dim]Say 'Access' / 'Hey Access' to wake, 'OK Access bye' for text mode, or 'Access quit the program' to exit.[/dim]\n"
     )
-    console.print()
 
-    active = False
-    while engine.running:
-        voice.wait_until_done(cooldown=0.45)
+    while engine.running and not state.shutdown_event.is_set():
+        if state.mode != AssistantMode.VOICE:
+            return
+
+        is_speaking = state.state == AssistantState.SPEAKING
         try:
-            if not active:
-                woke_up, trailing = voice.listen_for_wake_word(timeout=3.0, phrase_time_limit=4.5)
-                if not woke_up:
-                    continue
-                active = True
-                spoken = trailing
-                if not spoken:
-                    console.print("[bold cyan]ACCESS:[/bold cyan] Yes, I'm listening.")
-                    voice.speak("Yes, I'm listening.")
-                    voice.wait_until_done(cooldown=0.45)
-                    continue
-            else:
-                spoken = voice.listen(timeout=5.0, phrase_time_limit=10.0)
+            heard = listener.listen_once(
+                timeout=2.5,
+                phrase_time_limit=4.5 if (not state.awake or is_speaking) else 9.0,
+                check_wake_alts=True,
+            )
         except KeyboardInterrupt:
-            console.print("\n[yellow]Returning to text mode.[/yellow]\n")
-            return
-        except VoiceError:
-            continue
-
-        if voice.is_self_echo(spoken):
-            continue
-
-        console.print(f"[bold white]You (voice):[/bold white] {spoken}")
-
-        if VoiceService.is_quit_phrase(spoken):
-            console.print("[cyan]ACCESS:[/cyan] Shutting down ACCESS. Goodbye.")
-            voice.speak("Shutting down ACCESS. Goodbye.")
-            voice.wait_until_done(cooldown=0.1)
-            engine.running = False
+            console.print("\n[yellow]Switching to text mode.[/yellow]\n")
+            state.set_mode(AssistantMode.TEXT)
             return
 
-        if VoiceService.is_sleep_phrase(spoken):
-            active = False
-            console.print("[yellow]ACCESS: Going on standby. Say 'Hey Access' when you need me.[/yellow]\n")
-            voice.speak("Going on standby. Say Hey Access when you need me.")
-            voice.wait_until_done(cooldown=0.45)
+        if not heard:
             continue
 
-        with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
-            response = engine.process(spoken)
+        if engine.command_router.is_quit_command(heard, from_voice=True):
+            tts.stop_immediately()
+            reply = engine.process(heard, from_voice=True)
+            console.print(f"\n[cyan]ACCESS:[/cyan] {reply}\n")
+            tts.speak(reply)
+            state.request_shutdown()
+            return
 
-        console.print()
-        console.print(f"[cyan]ACCESS:[/cyan] {response}")
-        console.print()
-        voice.speak(response)
-        voice.wait_until_done(cooldown=0.45)
+        if engine.command_router.match_mode_switch(heard) == "to_text":
+            tts.stop_immediately()
+            reply = engine.process(heard, from_voice=True)
+            console.print(f"\n[yellow]ACCESS:[/yellow] {reply}\n")
+            tts.speak(reply)
+            return
+
+        woke, trailing = listener.parse_wake_utterance(heard)
+
+        if state.state == AssistantState.SPEAKING or tts.is_speaking:
+            if woke:
+                state.request_barge_in()
+                tts.stop_immediately()
+                if not trailing:
+                    ack = tts.play_acknowledgment()
+                    console.print(f"[cyan]ACCESS:[/cyan] {ack}")
+                    continue
+                heard = trailing
+            else:
+                continue
+
+        if not state.awake:
+            if not woke:
+                continue
+            state.awake = True
+            if not trailing:
+                ack = tts.play_acknowledgment()
+                console.print(f"[cyan]ACCESS:[/cyan] {ack}")
+                continue
+            heard = trailing
+        elif woke and not trailing:
+            ack = tts.play_acknowledgment()
+            console.print(f"[cyan]ACCESS:[/cyan] {ack}")
+            continue
+        elif woke and trailing:
+            heard = trailing
+
+        console.print(f"[bold white]You (voice):[/bold white] {heard}")
+        gen_id = state.start_turn()
+        chunks = list(engine.stream_process(heard, from_voice=True, gen_id=gen_id))
+        if chunks and not state.is_interrupted(gen_id):
+            console.print(f"\n[cyan]ACCESS:[/cyan] {' '.join(chunks)}\n")
+            tts.speak_stream(chunks, gen_id=gen_id)
 
 
 def start_access(voice_mode: bool = False):

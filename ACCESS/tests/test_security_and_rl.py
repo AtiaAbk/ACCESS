@@ -68,7 +68,7 @@ class SecurityAndRLTests(unittest.TestCase):
         self.assertEqual(engine.pending_action, "shutdown")
 
         exit_res = engine.process("exit")
-        self.assertEqual(exit_res, "Session terminated safely.")
+        self.assertIn("shutting down", exit_res.lower())
         self.assertFalse(engine.running)
         self.assertIsNone(engine.pending_action)
 

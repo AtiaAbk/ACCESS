@@ -1,0 +1,80 @@
+{
+  "wake_words": [
+    "access",
+    "hey access",
+    "hi access",
+    "ok access",
+    "okay access",
+    "hello access",
+    "অ্যাক্সেস",
+    "একসেস",
+    "এক্সেস"
+  ],
+  "fuzzy_wake_variants": [
+    "axes",
+    "excess",
+    "akcess",
+    "axcess"
+  ],
+  "require_wake_at_start": true,
+  "ignored_idiom_phrases": [
+    "access denied",
+    "access granted",
+    "access token",
+    "access code",
+    "access key",
+    "access control",
+    "access point",
+    "access level"
+  ],
+  "acknowledgments": [
+    "Yes Boss?",
+    "Yes Ma'am?",
+    "Yes, Atia?",
+    "Ji Boss?",
+    "Bolen."
+  ],
+  "mode_switch_phrases": {
+    "to_text": [
+      "ok access bye",
+      "okay access bye",
+      "access bye",
+      "bye access",
+      "ওকে অ্যাক্সেস বাই",
+      "অ্যাক্সেস বাই"
+    ],
+    "to_voice": [
+      "activate voice",
+      "turn on voice",
+      "voice on",
+      "enable voice"
+    ]
+  },
+  "quit_phrases": [
+    "access quit the program",
+    "access, quit the program",
+    "access turn off the program",
+    "access close yourself",
+    "access shut down",
+    "access exit",
+    "quit the program",
+    "close program",
+    "তুমি প্রোগ্রামটা বন্ধ করো",
+    "প্রোগ্রাম বন্ধ করো"
+  ],
+  "text_only_quit_phrases": [
+    "quit",
+    "exit",
+    "close program"
+  ],
+  "tts": {
+    "mac_female_voices": [
+      "Samantha",
+      "Karen",
+      "Moira",
+      "Tessa",
+      "Kathy"
+    ],
+    "rate": 195
+  }
+}
