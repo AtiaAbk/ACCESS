@@ -399,6 +399,7 @@ def _run_wake_word_loop(engine):
 
     active = False
     while engine.running:
+        voice.wait_until_done(cooldown=0.45)
         try:
             if not active:
                 woke_up, trailing = voice.listen_for_wake_word(timeout=3.0, phrase_time_limit=4.5)
@@ -409,6 +410,7 @@ def _run_wake_word_loop(engine):
                 if not spoken:
                     console.print("[bold cyan]ACCESS:[/bold cyan] Yes, I'm listening.")
                     voice.speak("Yes, I'm listening.")
+                    voice.wait_until_done(cooldown=0.45)
                     continue
             else:
                 spoken = voice.listen(timeout=5.0, phrase_time_limit=10.0)
@@ -418,11 +420,15 @@ def _run_wake_word_loop(engine):
         except VoiceError:
             continue
 
+        if voice.is_self_echo(spoken):
+            continue
+
         console.print(f"[bold white]You (voice):[/bold white] {spoken}")
 
         if VoiceService.is_quit_phrase(spoken):
             console.print("[cyan]ACCESS:[/cyan] Shutting down ACCESS. Goodbye.")
             voice.speak("Shutting down ACCESS. Goodbye.")
+            voice.wait_until_done(cooldown=0.1)
             engine.running = False
             return
 
@@ -430,6 +436,7 @@ def _run_wake_word_loop(engine):
             active = False
             console.print("[yellow]ACCESS: Going on standby. Say 'Hey Access' when you need me.[/yellow]\n")
             voice.speak("Going on standby. Say Hey Access when you need me.")
+            voice.wait_until_done(cooldown=0.45)
             continue
 
         with console.status("[cyan]ACCESS is thinking...[/cyan]", spinner="dots"):
@@ -439,6 +446,7 @@ def _run_wake_word_loop(engine):
         console.print(f"[cyan]ACCESS:[/cyan] {response}")
         console.print()
         voice.speak(response)
+        voice.wait_until_done(cooldown=0.45)
 
 
 def start_access(voice_mode: bool = False):

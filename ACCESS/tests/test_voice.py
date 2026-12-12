@@ -41,3 +41,15 @@ class VoiceServiceTests(TestCase):
 
         service = VoiceService()
         self.assertIn(service.voice_id, VoiceService.FEMALE_MAC_VOICES)
+
+    def test_self_echo_detection(self):
+        import time
+
+        service = VoiceService()
+        service.last_spoken_text = "Yes I can hear and process your voice commands perfectly"
+        service.last_spoke_at = time.monotonic()
+
+        self.assertTrue(
+            service.is_self_echo("yes i can hear and process your voice commands")
+        )
+        self.assertFalse(service.is_self_echo("what is my battery level right now"))

@@ -346,10 +346,13 @@ class AccessGUI:
 
     def _wake_loop_worker(self) -> None:
         while not self._stop_event.is_set() and self.wake_listener_enabled:
+            self.voice.wait_until_done(cooldown=0.45)
+            if self._stop_event.is_set() or not self.wake_listener_enabled:
+                break
             try:
                 if not self.assistant_active:
                     woke, trailing = self.voice.listen_for_wake_word(timeout=2.5, phrase_time_limit=4.0)
-                    if not woke:
+                    if not woke or self.voice.is_self_echo(trailing):
                         continue
                     if VoiceService.is_quit_phrase(trailing):
                         self._ui_queue.put(("quit_program",))
@@ -357,6 +360,8 @@ class AccessGUI:
                     self._ui_queue.put(("wake", trailing))
                 else:
                     spoken = self.voice.listen(timeout=4.0, phrase_time_limit=9.0)
+                    if self.voice.is_self_echo(spoken):
+                        continue
                     self._ui_queue.put(("voice_transcript", spoken))
             except VoiceError:
                 continue

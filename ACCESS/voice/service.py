@@ -11,6 +11,7 @@ import threading
 import platform
 import shutil
 import subprocess
+import time
 
 
 class VoiceError(RuntimeError):
@@ -52,6 +53,32 @@ class VoiceService:
         self._speech_queue: queue.Queue[str | None] = queue.Queue()
         self._speech_thread: threading.Thread | None = None
         self._thread_lock = threading.Lock()
+        self._speaking = threading.Event()
+        self.last_spoken_text: str = ""
+        self.last_spoke_at: float = 0.0
+
+    @property
+    def is_speaking(self) -> bool:
+        return self._speaking.is_set() or not self._speech_queue.empty()
+
+    def wait_until_done(self, timeout: float = 20.0, cooldown: float = 0.4) -> None:
+        """Block until queued speech finishes plus a short echo-tail cooldown."""
+        deadline = time.monotonic() + timeout
+        while self.is_speaking and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if cooldown > 0:
+            time.sleep(cooldown)
+
+    def is_self_echo(self, transcript: str) -> bool:
+        """Return True if transcript closely matches what ACCESS just spoke aloud."""
+        if not self.last_spoken_text or (time.monotonic() - self.last_spoke_at) > 12.0:
+            return False
+        heard_words = set(re.findall(r"[a-z0-9]+", (transcript or "").lower()))
+        spoken_words = set(re.findall(r"[a-z0-9]+", self.last_spoken_text.lower()))
+        if len(heard_words) < 3 or not spoken_words:
+            return False
+        overlap = len(heard_words & spoken_words) / len(heard_words)
+        return overlap >= 0.60
 
     @classmethod
     def _default_mac_female_voice(cls) -> str:
@@ -218,6 +245,7 @@ class VoiceService:
         spoken_text = self._prepare_for_speech(text)
         if not spoken_text:
             return False
+        self.last_spoken_text = spoken_text
         self._ensure_speech_worker()
         self._speech_queue.put(spoken_text)
         return True
@@ -313,6 +341,7 @@ class VoiceService:
         while True:
             text = self._speech_queue.get()
             if text is None:
+                self._speaking.clear()
                 if engine is not None:
                     try:
                         engine.stop()
@@ -320,6 +349,16 @@ class VoiceService:
                         pass
                 return
 
+            self._speaking.set()
+            try:
+                self._speak_text(engine, text)
+            finally:
+                self.last_spoke_at = time.monotonic()
+                self._speaking.clear()
+
+    def _speak_text(self, engine, text: str) -> None:
+        """Execute speech synthesis synchronously for a single utterance."""
+        if True:
             # Backend 1: pyttsx3
             if engine is not None:
                 try:
@@ -329,7 +368,7 @@ class VoiceService:
                         engine.setProperty("voice", self.voice_id)
                     engine.say(text)
                     engine.runAndWait()
-                    continue
+                    return
                 except Exception:
                     pass
 
@@ -343,7 +382,7 @@ class VoiceService:
                         cmd.extend(["-v", self.voice_id])
                     cmd.append(text)
                     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    continue
+                    return
                 except Exception:
                     pass
 
@@ -363,7 +402,7 @@ class VoiceService:
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,
                     )
-                    continue
+                    return
                 except Exception:
                     pass
 
@@ -371,7 +410,7 @@ class VoiceService:
             if platform.system() == "Linux":
                 try:
                     subprocess.run(["espeak", text], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    continue
+                    return
                 except Exception:
                     pass
 
