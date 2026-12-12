@@ -14,6 +14,7 @@ from ai.decision_engine import AIDecisionEngine
 from ai.knowledge_store import KnowledgeStore
 from ai.local_llm import JARVIS_SYSTEM_PROMPT, LocalLLM
 from ai.reinforcement import RLAgent
+from ai.speech_corrector import correct_input
 from core.router import IntentRouter
 from memory.database import MemoryDatabase
 from tools.system_tools import SystemControl
@@ -127,7 +128,7 @@ class AccessEngine:
         8. Natural Conversation (Local LLM -> Cloud Gemini -> Offline Heuristics)
         """
 
-        command = (user_input or "").strip()
+        command = correct_input(user_input)
 
         if not command:
             return "Please enter a message."

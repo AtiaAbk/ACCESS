@@ -94,6 +94,14 @@ class SecurityAndRLTests(unittest.TestCase):
         self.assertTrue(len(sdk.knowledge()) >= 1)
         self.assertIn("Reinforcement Learning Policy Status", sdk.rl_stats())
 
+    def test_speech_and_typo_auto_correction(self):
+        from ai.speech_corrector import correct_input
+
+        self.assertEqual(correct_input("he is injurious"), "introduce yourself")
+        self.assertEqual(correct_input("turn off dark mood"), "turn off dark mode")
+        self.assertEqual(correct_input("open calculater"), "open calculator")
+        self.assertEqual(correct_input("sytem helth"), "system health")
+
 
 if __name__ == "__main__":
     unittest.main()

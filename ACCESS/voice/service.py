@@ -56,6 +56,9 @@ class VoiceService:
         self._speaking = threading.Event()
         self.last_spoken_text: str = ""
         self.last_spoke_at: float = 0.0
+        self._speech_proc: subprocess.Popen | None = None
+        self._recognizer = None
+        self._last_calibrated_at: float = 0.0
 
     @property
     def is_speaking(self) -> bool:
@@ -111,8 +114,54 @@ class VoiceService:
             return True
         return False
 
+    def _get_recognizer(self):
+        import speech_recognition as sr
+
+        if self._recognizer is None:
+            rec = sr.Recognizer()
+            rec.dynamic_energy_threshold = True
+            rec.pause_threshold = 0.55
+            rec.non_speaking_duration = 0.30
+            rec.phrase_threshold = 0.20
+            self._recognizer = rec
+        return self._recognizer
+
+    def _capture_audio(self, timeout: float, phrase_time_limit: float):
+        import speech_recognition as sr
+
+        recognizer = self._get_recognizer()
+        with sr.Microphone(device_index=self.microphone_index) as source:
+            now = time.monotonic()
+            if (now - self._last_calibrated_at) > 60.0:
+                recognizer.adjust_for_ambient_noise(source, duration=0.35)
+                self._last_calibrated_at = now
+            return recognizer, recognizer.listen(
+                source,
+                timeout=timeout,
+                phrase_time_limit=phrase_time_limit,
+            )
+
+    def _transcribe(self, recognizer, audio) -> str:
+        """Prefer Google STT for high accuracy; fall back to PocketSphinx offline."""
+        import speech_recognition as sr
+
+        try:
+            text = recognizer.recognize_google(audio, language=self.language)
+            if text:
+                return str(text).strip()
+        except sr.UnknownValueError:
+            pass
+        except Exception:
+            pass
+
+        try:
+            text = recognizer.recognize_sphinx(audio, language=self.language)
+            return str(text).strip() if text else ""
+        except Exception:
+            return ""
+
     def listen(self, timeout: float = 5, phrase_time_limit: float = 10) -> str:
-        """Capture one phrase and transcribe it locally with PocketSphinx."""
+        """Capture one phrase and transcribe it accurately (Google online -> PocketSphinx offline)."""
 
         if not self.can_listen:
             raise VoiceUnavailable(
@@ -121,16 +170,8 @@ class VoiceService:
 
         import speech_recognition as sr
 
-        recognizer = sr.Recognizer()
-        recognizer.dynamic_energy_threshold = True
         try:
-            with sr.Microphone(device_index=self.microphone_index) as source:
-                recognizer.adjust_for_ambient_noise(source, duration=0.5)
-                audio = recognizer.listen(
-                    source,
-                    timeout=timeout,
-                    phrase_time_limit=phrase_time_limit,
-                )
+            recognizer, audio = self._capture_audio(timeout, phrase_time_limit)
         except sr.WaitTimeoutError as error:
             raise VoiceTimeout("I didn't hear anything. Please try again.") from error
         except (AttributeError, OSError) as error:
@@ -138,28 +179,13 @@ class VoiceService:
                 "No working microphone was found. Check the device and microphone permission."
             ) from error
 
-        transcript = None
-        try:
-            transcript = recognizer.recognize_sphinx(audio, language=self.language)
-        except Exception:
-            try:
-                transcript = recognizer.recognize_google(audio, language=self.language)
-            except sr.UnknownValueError as error:
-                raise VoiceNotUnderstood(
-                    "I heard audio but couldn't understand it. Please speak clearly and try again."
-                ) from error
-            except Exception as error:
-                raise VoiceUnavailable(
-                    f"Speech recognition failed: {error}"
-                ) from error
-
-        transcript = str(transcript).strip() if transcript else ""
+        transcript = self._transcribe(recognizer, audio)
         if not transcript:
             raise VoiceNotUnderstood("I couldn't understand that. Please try again.")
         return transcript
 
     _WAKE_PATTERN = re.compile(
-        r"^(?:hey|hi|ok|okay|hello)?\s*(?:access|axis|excess|axes)\b[\s,.:;!?-]*(.*)$",
+        r"(?:^|\b)(?:hey|hi|ok|okay|hello|yo)?\s*(?:access|axis|excess|axes)\b[\s,.:;!?-]*(.*)$",
         re.IGNORECASE,
     )
     _SLEEP_PATTERN = re.compile(
@@ -199,7 +225,7 @@ class VoiceService:
         cleaned = " ".join((transcript or "").strip().split())
         return bool(cleaned and cls._QUIT_PATTERN.search(cleaned))
 
-    def listen_for_wake_word(self, timeout: float = 3.0, phrase_time_limit: float = 4.0) -> tuple[bool, str]:
+    def listen_for_wake_word(self, timeout: float = 2.5, phrase_time_limit: float = 4.0) -> tuple[bool, str]:
         """Listen briefly and return (True, trailing_command) if 'Hey ACCESS' is heard."""
         if not self.can_listen:
             raise VoiceUnavailable(
@@ -208,16 +234,8 @@ class VoiceService:
 
         import speech_recognition as sr
 
-        recognizer = sr.Recognizer()
-        recognizer.dynamic_energy_threshold = True
         try:
-            with sr.Microphone(device_index=self.microphone_index) as source:
-                recognizer.adjust_for_ambient_noise(source, duration=0.25)
-                audio = recognizer.listen(
-                    source,
-                    timeout=timeout,
-                    phrase_time_limit=phrase_time_limit,
-                )
+            recognizer, audio = self._capture_audio(timeout, phrase_time_limit)
         except sr.WaitTimeoutError:
             return (False, "")
         except (AttributeError, OSError) as error:
@@ -225,17 +243,10 @@ class VoiceService:
                 "No working microphone was found. Check the device and microphone permission."
             ) from error
 
-        # Try Google first for higher wake-word accuracy, then PocketSphinx offline
-        transcript = ""
-        try:
-            transcript = recognizer.recognize_google(audio, language=self.language)
-        except Exception:
-            try:
-                transcript = recognizer.recognize_sphinx(audio, language=self.language)
-            except Exception:
-                return (False, "")
-
-        return self.extract_wake_command(str(transcript))
+        transcript = self._transcribe(recognizer, audio)
+        if not transcript:
+            return (False, "")
+        return self.extract_wake_command(transcript)
 
     def speak(self, text: str) -> bool:
         """Queue text for non-blocking offline speech output."""
@@ -308,13 +319,19 @@ class VoiceService:
             return []
 
     def stop(self) -> None:
-        """Discard queued speech and ask the speech worker to stop."""
+        """Discard queued speech, interrupt active TTS immediately, and stop worker."""
 
         while True:
             try:
                 self._speech_queue.get_nowait()
             except queue.Empty:
                 break
+        if self._speech_proc is not None:
+            try:
+                self._speech_proc.terminate()
+            except Exception:
+                pass
+            self._speech_proc = None
         if self._speech_thread and self._speech_thread.is_alive():
             self._speech_queue.put(None)
 
@@ -372,7 +389,7 @@ class VoiceService:
                 except Exception:
                     pass
 
-            # Backend 2: native macOS say command
+            # Backend 2: native macOS say command (interruptible via Popen)
             if platform.system() == "Darwin":
                 try:
                     cmd = ["say"]
@@ -381,9 +398,14 @@ class VoiceService:
                     if self.voice_id:
                         cmd.extend(["-v", self.voice_id])
                     cmd.append(text)
-                    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self._speech_proc = subprocess.Popen(
+                        cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+                    )
+                    self._speech_proc.wait()
+                    self._speech_proc = None
                     return
                 except Exception:
+                    self._speech_proc = None
                     pass
 
             # Backend 3: Windows PowerShell speech (female voice preferred)
