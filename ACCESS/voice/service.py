@@ -141,14 +141,29 @@ class VoiceService:
                 phrase_time_limit=phrase_time_limit,
             )
 
-    def _transcribe(self, recognizer, audio) -> str:
-        """Prefer Google STT for high accuracy; fall back to PocketSphinx offline."""
+    def _transcribe(self, recognizer, audio, check_wake_alternatives: bool = False) -> str:
+        """Prefer Google STT (including top alternatives for wake words); fallback to PocketSphinx."""
         import speech_recognition as sr
 
         try:
-            text = recognizer.recognize_google(audio, language=self.language)
-            if text:
-                return str(text).strip()
+            if check_wake_alternatives:
+                raw = recognizer.recognize_google(audio, language=self.language, show_all=True)
+                if isinstance(raw, dict) and raw.get("alternative"):
+                    alts = [
+                        str(item.get("transcript", "")).strip()
+                        for item in raw["alternative"]
+                        if item.get("transcript")
+                    ]
+                    for alt in alts:
+                        woke, _ = self.extract_wake_command(alt)
+                        if woke:
+                            return alt
+                    if alts:
+                        return alts[0]
+            else:
+                text = recognizer.recognize_google(audio, language=self.language)
+                if text:
+                    return str(text).strip()
         except sr.UnknownValueError:
             pass
         except Exception:
@@ -179,7 +194,7 @@ class VoiceService:
                 "No working microphone was found. Check the device and microphone permission."
             ) from error
 
-        transcript = self._transcribe(recognizer, audio)
+        transcript = self._transcribe(recognizer, audio, check_wake_alternatives=True)
         if not transcript:
             raise VoiceNotUnderstood("I couldn't understand that. Please try again.")
         return transcript
@@ -243,7 +258,7 @@ class VoiceService:
                 "No working microphone was found. Check the device and microphone permission."
             ) from error
 
-        transcript = self._transcribe(recognizer, audio)
+        transcript = self._transcribe(recognizer, audio, check_wake_alternatives=True)
         if not transcript:
             return (False, "")
         return self.extract_wake_command(transcript)

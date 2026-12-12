@@ -102,6 +102,15 @@ class SecurityAndRLTests(unittest.TestCase):
         self.assertEqual(correct_input("open calculater"), "open calculator")
         self.assertEqual(correct_input("sytem helth"), "system health")
 
+    def test_desktop_control_routing(self):
+        router = IntentRouter()
+        self.assertEqual(router.route("set volume to 50").name, "set_volume")
+        self.assertEqual(router.route("set volume to 50").target, "50")
+        self.assertEqual(router.route("open youtube").name, "open_url")
+        self.assertEqual(router.route("open downloads").name, "open_folder")
+        self.assertEqual(router.route("search google for python").name, "web_search")
+        self.assertEqual(router.route("introduce yourself").name, "about")
+
 
 if __name__ == "__main__":
     unittest.main()

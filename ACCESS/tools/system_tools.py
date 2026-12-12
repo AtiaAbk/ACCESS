@@ -750,3 +750,93 @@ class SystemControl:
 
         except Exception as error:
             return f"Unable to put the computer to sleep: {error}"
+
+    # =====================================================
+    # FULL DESKTOP CONTROL (VOLUME %, WEB, FOLDERS, MEDIA)
+    # =====================================================
+
+    def set_volume(self, percent: int) -> str:
+        """Set exact system output volume (0-100)."""
+        level = max(0, min(100, int(percent)))
+        try:
+            if self.system == "Darwin":
+                subprocess.run(
+                    ["osascript", "-e", f"set volume output volume {level}"],
+                    check=True,
+                )
+                return f"Volume set to {level}%."
+            return f"Exact volume control is not implemented on {self.system}."
+        except Exception as error:
+            return f"Unable to set volume: {error}"
+
+    def open_url(self, url: str, label: str | None = None) -> str:
+        """Open a safe http/https URL in the default browser."""
+        import webbrowser
+
+        target = (url or "").strip()
+        if not target.startswith(("http://", "https://")):
+            return "Only http/https URLs are supported."
+        try:
+            webbrowser.open(target)
+            return f"Opening {label or target}."
+        except Exception as error:
+            return f"Unable to open URL: {error}"
+
+    def web_search(self, query: str, site: str = "google") -> str:
+        """Search Google or YouTube in the default browser."""
+        import urllib.parse
+
+        cleaned = (query or "").strip()
+        if not cleaned:
+            return "Please specify what to search for."
+        encoded = urllib.parse.quote_plus(cleaned)
+        if site == "youtube":
+            return self.open_url(f"https://www.youtube.com/results?search_query={encoded}", f"YouTube search for '{cleaned}'")
+        return self.open_url(f"https://www.google.com/search?q={encoded}", f"Google search for '{cleaned}'")
+
+    def open_folder(self, folder_name: str) -> str:
+        """Open a standard user folder (Downloads, Desktop, Documents, Home)."""
+        key = (folder_name or "").strip().lower()
+        folder_map = {
+            "downloads": Path.home() / "Downloads",
+            "download": Path.home() / "Downloads",
+            "desktop": Path.home() / "Desktop",
+            "documents": Path.home() / "Documents",
+            "document": Path.home() / "Documents",
+            "home": Path.home(),
+        }
+        path = folder_map.get(key)
+        if not path or not path.exists():
+            return f"Folder not found: {folder_name}"
+        try:
+            if self.system == "Darwin":
+                subprocess.run(["open", str(path)], check=True)
+            elif self.system == "Windows":
+                os.startfile(str(path))  # type: ignore[attr-defined]
+            else:
+                subprocess.run(["xdg-open", str(path)], check=True)
+            return f"Opening {path.name}."
+        except Exception as error:
+            return f"Unable to open folder: {error}"
+
+    def media_control(self, action: str) -> str:
+        """Control macOS Music/media playback (play_pause, next, previous)."""
+        if self.system != "Darwin":
+            return f"Media control is not implemented on {self.system}."
+        script_map = {
+            "play_pause": 'tell application "Music" to playpause',
+            "next": 'tell application "Music" to next track',
+            "previous": 'tell application "Music" to previous track',
+        }
+        script = script_map.get(action)
+        if not script:
+            return "Unknown media action."
+        try:
+            subprocess.run(["osascript", "-e", script], check=True)
+            return {
+                "play_pause": "Toggled playback.",
+                "next": "Skipped to next track.",
+                "previous": "Returned to previous track.",
+            }[action]
+        except Exception as error:
+            return f"Unable to control media: {error}"

@@ -505,10 +505,8 @@ class AccessEngine:
 
         if intent_name == "about":
             return (
-                "I am ACCESS.\n"
-                "Adaptive Cognitive Companion "
-                "for Efficient System Services.\n"
-                "An Intelligent Desktop Assistant."
+                "I'm ACCESS, your chill desktop AI assistant, boss. "
+                "I handle your apps, system settings, smart home, reminders, and questions—just say the word."
             )
 
         # ----------------------------------------------------
@@ -559,6 +557,30 @@ class AccessEngine:
 
         if intent_name == "brightness_min":
             return self.system.brightness_min()
+
+        if intent_name == "set_volume":
+            return self.system.set_volume(int(target))
+
+        if intent_name == "open_folder":
+            return self.system.open_folder(target)
+
+        if intent_name == "open_url":
+            return self.system.open_url(target)
+
+        if intent_name == "web_search":
+            return self.system.web_search(target, site="google")
+
+        if intent_name == "youtube_search":
+            return self.system.web_search(target, site="youtube")
+
+        if intent_name == "media_play_pause":
+            return self.system.media_control("play_pause")
+
+        if intent_name == "media_next":
+            return self.system.media_control("next")
+
+        if intent_name == "media_previous":
+            return self.system.media_control("previous")
 
         # ----------------------------------------------------
         # DARK MODE

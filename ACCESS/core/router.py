@@ -259,6 +259,42 @@ class IntentRouter:
             or normalized.endswith("?")
         )
 
+        # Exact volume % ("set volume to 50", "volume 80%")
+        vol_match = re.search(r"\b(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*%?\b", normalized, re.I)
+        if vol_match:
+            return Intent("set_volume", vol_match.group(1), 1.0)
+
+        # Standard folders ("open downloads", "open desktop", "open documents")
+        folder_match = re.search(r"\bopen\s+(?:my\s+|the\s+)?(downloads|download|desktop|documents|document|home)\b", normalized, re.I)
+        if folder_match:
+            return Intent("open_folder", folder_match.group(1).lower(), 1.0)
+
+        # Web shortcuts & search ("open youtube", "open google", "search ...", "youtube ...")
+        if re.search(r"\bopen\s+youtube\b", normalized, re.I):
+            return Intent("open_url", "https://www.youtube.com", 1.0)
+        if re.search(r"\bopen\s+google\b", normalized, re.I):
+            return Intent("open_url", "https://www.google.com", 1.0)
+        if re.search(r"\bopen\s+github\b", normalized, re.I):
+            return Intent("open_url", "https://github.com", 1.0)
+        if re.search(r"\bopen\s+gmail\b", normalized, re.I):
+            return Intent("open_url", "https://mail.google.com", 1.0)
+
+        yt_search = re.search(r"^(?:search\s+youtube\s+for|youtube\s+search|play\s+on\s+youtube)\s+(.+)$", normalized, re.I)
+        if yt_search:
+            return Intent("youtube_search", yt_search.group(1).strip(), 1.0)
+
+        web_search = re.search(r"^(?:google|search\s+google\s+for|search\s+web\s+for|search\s+for)\s+(.+)$", normalized, re.I)
+        if web_search:
+            return Intent("web_search", web_search.group(1).strip(), 1.0)
+
+        # Media controls
+        if re.search(r"^(?:play|pause|resume)\s*(?:music|song|track)?$", normalized, re.I):
+            return Intent("media_play_pause", "", 1.0)
+        if re.search(r"^(?:next\s+(?:song|track)|skip\s+(?:song|track))$", normalized, re.I):
+            return Intent("media_next", "", 1.0)
+        if re.search(r"^(?:previous\s+(?:song|track)|last\s+(?:song|track))$", normalized, re.I):
+            return Intent("media_previous", "", 1.0)
+
         # Application open/close (only for imperative requests, never questions).
         if not is_question:
             match = re.search(
